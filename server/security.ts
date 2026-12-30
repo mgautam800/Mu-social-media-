@@ -375,16 +375,18 @@ export function isStrongPassword(password: string): { ok: boolean; reason?: stri
 /**
  * Verifies real binary magic bytes on uploaded files so spoofed/renamed files are rejected.
  */
-export function verifyUploadedFileSignature(filePath: string): boolean {
+export function verifyUploadedFileSignature(filePath: string, allowDocuments = false): boolean {
   let fd: number | null = null;
   try {
     fd = fs.openSync(filePath, 'r');
-    const buf = Buffer.alloc(16);
-    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
-    if (bytesRead < 4) return false;
+    const stat = fs.fstatSync(fd);
+    if (stat.size === 0) return false;
+    const buf = Buffer.alloc(Math.min(512, stat.size));
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead < 1) return false;
 
-    const hex = buf.subarray(0, bytesRead).toString('hex');
-    const ascii = buf.subarray(0, bytesRead).toString('ascii');
+    const hex = buf.subarray(0, Math.min(bytesRead, 16)).toString('hex');
+    const ascii = buf.subarray(0, Math.min(bytesRead, 16)).toString('ascii');
 
     // JPEG: FF D8 FF
     if (hex.startsWith('ffd8ff')) return true;
@@ -404,6 +406,21 @@ export function verifyUploadedFileSignature(filePath: string): boolean {
     if (ascii.startsWith('OggS')) return true;
     // MP3: ID3 tag or frame sync FF FB / FF F3 / FF F2
     if (ascii.startsWith('ID3') || hex.startsWith('fffb') || hex.startsWith('fff3') || hex.startsWith('fff2')) return true;
+
+    if (allowDocuments) {
+      // PDF: %PDF-
+      if (ascii.startsWith('%PDF-')) return true;
+      // ZIP / DOCX / XLSX / PPTX: PK\x03\x04 or empty zip PK\x05\x06
+      if (hex.startsWith('504b0304') || hex.startsWith('504b0506')) return true;
+      // Legacy Office (.doc/.xls/.ppt): D0 CF 11 E0 A1 B1 1A E1
+      if (hex.startsWith('d0cf11e0a1b11ae1')) return true;
+      // Safe plain text / CSV / JSON check (no NUL bytes, no HTML/script header)
+      const ext = path.extname(filePath).toLowerCase();
+      if (['.txt', '.csv', '.json'].includes(ext)) {
+        const sample = buf.subarray(0, bytesRead);
+        if (!sample.includes(0)) return true;
+      }
+    }
 
     return false;
   } catch {

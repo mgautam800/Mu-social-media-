@@ -267,9 +267,14 @@ export interface MessageRecord {
   id: string;
   conversationId: string;
   senderId: string;
-  type: 'text' | 'photo' | 'video' | 'voice' | 'system';
+  type: 'text' | 'photo' | 'video' | 'voice' | 'file' | 'location' | 'call' | 'system';
   text: string;
   mediaUrl: string | null;
+  fileName?: string | null;
+  fileSize?: number | null;
+  fileMime?: string | null;
+  location?: { lat: number; lng: number; label?: string; accuracy?: number } | null;
+  callInfo?: { kind: 'audio' | 'video'; status: 'started' | 'missed' | 'declined' | 'ended'; durationSec?: number } | null;
   replyToId: string | null;
   forwardedFrom: string | null;
   reactions: { userId: string; emoji: string }[];

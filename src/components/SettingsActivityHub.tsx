@@ -2141,13 +2141,62 @@ export function SettingsActivityHub({
         )}
 
         {subPage === 'about' && (
-          <section className="rounded-3xl p-5 mu-glass space-y-3 text-sm text-slate-700 dark:text-slate-300">
-            <div className="flex items-center gap-2">
-              <span className="font-display text-xl font-bold bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-                M&amp;U
-              </span>
-              <span className="text-xs text-slate-500">Me and You · v2.4</span>
+          <section className="rounded-3xl p-5 mu-glass space-y-5 text-sm text-slate-700 dark:text-slate-300">
+            <div className="flex items-center gap-3.5">
+              <img
+                src="/mu-app-icon.jpg"
+                alt="M&U Primary App Icon"
+                referrerPolicy="no-referrer"
+                className="w-14 h-14 rounded-[16px] object-cover shadow-lg shadow-violet-600/25 shrink-0"
+              />
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-display text-xl font-bold bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
+                    M&amp;U
+                  </span>
+                  <span className="text-xs text-slate-500">Me and You · v2.4</span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Official app logo icon — ready for Web, Android APK &amp; GitHub
+                </p>
+              </div>
             </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] flex flex-col items-center gap-2">
+                <img
+                  src="/mu-app-icon.jpg"
+                  alt="M&U Primary Icon"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-[20px] object-cover shadow-md"
+                />
+                <span className="text-xs font-medium text-slate-900 dark:text-white">Primary Icon</span>
+                <a
+                  href="/mu-app-icon.jpg"
+                  download="mu-app-icon.jpg"
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-violet-600 text-white text-[11px] font-semibold"
+                >
+                  <Download className="w-3 h-3" /> Download
+                </a>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] flex flex-col items-center gap-2">
+                <img
+                  src="/mu-icon-alt.jpg"
+                  alt="M&U Alternate Icon"
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-[20px] object-cover shadow-md"
+                />
+                <span className="text-xs font-medium text-slate-900 dark:text-white">Alternate Icon</span>
+                <a
+                  href="/mu-icon-alt.jpg"
+                  download="mu-icon-alt.jpg"
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-slate-800 dark:bg-white/15 text-white text-[11px] font-semibold"
+                >
+                  <Download className="w-3 h-3" /> Download
+                </a>
+              </div>
+            </div>
+
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               Full-stack social media platform combining videos, reels, stories, community notes, real-time messaging, live streaming, and creator tools.
             </p>

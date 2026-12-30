@@ -95,6 +95,16 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const [lastWsEvent, setLastWsEvent] = useState<{ type: string; [key: string]: unknown } | null>(null);
+  const [incomingCallBanner, setIncomingCallBanner] = useState<{
+    fromUserId: string;
+    fromDisplayName: string;
+    video: boolean;
+  } | null>(null);
+  const tabRef = useRef<AppTab>(tab);
+  useEffect(() => {
+    tabRef.current = tab;
+    if (tab === 'messages') setIncomingCallBanner(null);
+  }, [tab]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -181,6 +191,15 @@ export default function App() {
           if (payload.type === 'notification:new' && payload.notification) {
             const notif = payload.notification as NotificationItem;
             setNotifications((prev) => (prev.some((n) => n.id === notif.id) ? prev : [notif, ...prev]));
+          }
+          if (payload.type === 'call:offer' && tabRef.current !== 'messages') {
+            setIncomingCallBanner({
+              fromUserId: String(payload.fromUserId || ''),
+              fromDisplayName: String(payload.fromDisplayName || 'Caller'),
+              video: Boolean(payload.video),
+            });
+          } else if (payload.type === 'call:end' || payload.type === 'call:reject') {
+            setIncomingCallBanner(null);
           }
           setLastWsEvent(payload);
         } catch {
@@ -314,13 +333,21 @@ export default function App() {
       <aside className="hidden lg:flex fixed inset-y-0 left-0 w-60 flex-col border-r border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-[#0B0919]/80 backdrop-blur-xl px-4 py-5 z-30">
         <button
           onClick={() => setTab('home')}
-          className="text-left px-2 mb-6 whitespace-nowrap shrink-0"
+          className="flex items-center gap-3 text-left px-2 mb-6 whitespace-nowrap shrink-0"
         >
-          <span className="font-display text-2xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-            M&amp;U
-          </span>
-          <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
-            Me and You
+          <img
+            src="/mu-app-icon.jpg"
+            alt="M&U Logo"
+            referrerPolicy="no-referrer"
+            className="w-10 h-10 rounded-[12px] object-cover shadow-md shadow-violet-600/25 shrink-0"
+          />
+          <span className="min-w-0">
+            <span className="block font-display text-xl font-bold leading-tight tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
+              M&amp;U
+            </span>
+            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Me and You
+            </span>
           </span>
         </button>
 
@@ -390,9 +417,17 @@ export default function App() {
         <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#080712]/80 backdrop-blur-xl">
           <button
             onClick={() => setTab('home')}
-            className="lg:hidden font-display text-xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent whitespace-nowrap shrink-0"
+            className="lg:hidden flex items-center gap-2 whitespace-nowrap shrink-0"
           >
-            M&amp;U
+            <img
+              src="/mu-app-icon.jpg"
+              alt="M&U Logo"
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-[10px] object-cover shadow-sm shrink-0"
+            />
+            <span className="font-display text-lg font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
+              M&amp;U
+            </span>
           </button>
 
           <div className="relative flex-1 max-w-md">
@@ -806,6 +841,9 @@ export default function App() {
               lastWsEvent={lastWsEvent}
               onNeedAuth={() => setShowAuth(true)}
               onNotify={notify}
+              onClearCallEvent={() =>
+                setLastWsEvent((prev) => (prev?.type === 'call:offer' ? null : prev))
+              }
             />
           )}
 
@@ -933,6 +971,59 @@ export default function App() {
           onToggleLanguage={() => setSettings((s) => ({ ...s, language: s.language === 'en' ? 'hi' : 'en' }))}
           onClose={() => setShowPrivacy(false)}
         />
+      )}
+
+      {/* Incoming Call Banner (when on another tab) */}
+      {incomingCallBanner && tab !== 'messages' && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[9998] w-[92vw] max-w-md rounded-2xl bg-[#110E24]/95 border border-white/15 text-white shadow-2xl px-4 py-3 flex items-center justify-between gap-3 backdrop-blur-xl">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-cyan-400">
+              Incoming {incomingCallBanner.video ? 'Video' : 'Voice'} Call
+            </p>
+            <p className="text-sm font-semibold truncate">{incomingCallBanner.fromDisplayName}</p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (wsRef.current?.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(
+                    JSON.stringify({ type: 'call:reject', targetUserId: incomingCallBanner.fromUserId })
+                  );
+                }
+                setIncomingCallBanner(null);
+                setLastWsEvent(null);
+              }}
+              className="w-11 h-11 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shrink-0"
+              aria-label="Decline call"
+              title="Decline / Kaato"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5" aria-hidden="true">
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.39.39.39 1.02 0 1.41l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIncomingCallBanner(null);
+                setTab('messages');
+              }}
+              className="w-11 h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white flex items-center justify-center shrink-0 animate-pulse"
+              aria-label="Open call"
+              title="Open & Answer"
+            >
+              {incomingCallBanner.video ? (
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5" aria-hidden="true">
+                  <path d="M4 6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.38l4.28 2.57A1 1 0 0 0 21.8 15.33V8.67a1 1 0 0 0-1.52-.86L16 10.38V8a2 2 0 0 0-2-2H4Z" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5" aria-hidden="true">
+                  <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.01l-2.2 2.2Z" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Subtle Toast */}

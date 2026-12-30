@@ -310,9 +310,20 @@ export function AuthModal({
         </button>
 
         <div className="mb-5">
-          <p className="font-display text-2xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-            M&amp;U <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Me and You</span>
-          </p>
+          <div className="flex items-center gap-3">
+            <img
+              src="/mu-app-icon.jpg"
+              alt="M&U Logo"
+              referrerPolicy="no-referrer"
+              className="w-11 h-11 rounded-[14px] object-cover shadow-lg shadow-violet-600/25 shrink-0"
+            />
+            <div>
+              <p className="font-display text-2xl font-bold leading-tight tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
+                M&amp;U
+              </p>
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Me and You</p>
+            </div>
+          </div>
           <h2 className="text-lg font-semibold mt-1.5 text-slate-900 dark:text-white">
             {method === 'mobile'
               ? mobileStep === 'otp'

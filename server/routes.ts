@@ -46,6 +46,22 @@ import {
 } from './ws.ts';
 
 const ALLOWED_MIME_PREFIXES = ['video/', 'image/', 'audio/'];
+const ALLOWED_CHAT_DOC_EXTS = ['.pdf', '.txt', '.csv', '.json', '.zip', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'];
+const ALLOWED_CHAT_DOC_MIMES = new Set([
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/json',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/octet-stream',
+]);
 
 const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
@@ -57,9 +73,11 @@ const storage = multer.diskStorage({
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^a-z0-9.]/g, '');
-    const safeExt = ['.mp4', '.webm', '.mov', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.ogg', '.wav', '.m4a'].includes(ext)
-      ? ext
-      : '.bin';
+    const allowedExts = [
+      '.mp4', '.webm', '.mov', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp3', '.ogg', '.wav', '.m4a',
+      ...ALLOWED_CHAT_DOC_EXTS,
+    ];
+    const safeExt = allowedExts.includes(ext) ? ext : '.bin';
     cb(null, `${Date.now()}-${generateToken(6)}${safeExt}`);
   },
 });
@@ -67,10 +85,16 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: { fileSize: 150 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const ok = ALLOWED_MIME_PREFIXES.some((prefix) => file.mimetype.startsWith(prefix));
-    if (!ok) {
-      cb(new Error('Only video, image, and audio files are allowed.'));
+  fileFilter: (req, file, cb) => {
+    const isMedia = ALLOWED_MIME_PREFIXES.some((prefix) => file.mimetype.startsWith(prefix));
+    const cat = String(req.params.category || req.body?.category || '');
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const isChatDoc =
+      cat === 'chat' &&
+      ALLOWED_CHAT_DOC_EXTS.includes(ext) &&
+      (ALLOWED_CHAT_DOC_MIMES.has(file.mimetype) || file.mimetype.startsWith('text/'));
+    if (!isMedia && !isChatDoc) {
+      cb(new Error('Only media files or safe chat documents (PDF, Office, TXT, CSV, ZIP) are allowed.'));
       return;
     }
     cb(null, true);
@@ -159,8 +183,24 @@ export function createApiRouter() {
       '.wav': 'audio/wav',
       '.ogg': 'audio/ogg',
       '.m4a': 'audio/mp4',
+      '.pdf': 'application/pdf',
+      '.txt': 'text/plain; charset=utf-8',
+      '.csv': 'text/csv; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.zip': 'application/zip',
+      '.doc': 'application/msword',
+      '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      '.xls': 'application/vnd.ms-excel',
+      '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      '.ppt': 'application/vnd.ms-powerpoint',
+      '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     };
     const contentType = mimeMap[ext] || 'application/octet-stream';
+    const isDoc = ALLOWED_CHAT_DOC_EXTS.includes(ext);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (isDoc) {
+      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(resolved)}"`);
+    }
     const range = req.headers.range;
     if (range && contentType.startsWith('video/')) {
       const parts = range.replace(/bytes=/, '').split('-');
@@ -204,9 +244,9 @@ export function createApiRouter() {
           return;
         }
         // Magic-byte verification blocks renamed/spoofed executables
-        if (!verifyUploadedFileSignature(req.file.path)) {
+        if (!verifyUploadedFileSignature(req.file.path, category === 'chat')) {
           try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }
-          res.status(400).json({ error: 'File content does not match a valid image, video, or audio format.' });
+          res.status(400).json({ error: 'File content does not match an allowed format.' });
           return;
         }
         res.status(201).json({
@@ -1551,6 +1591,31 @@ export function createApiRouter() {
     res.json(msgs);
   });
 
+  router.get('/calls', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const uid = req.authUser!.id;
+    const userMap = getUserMap();
+    const myConvMap = new Map(
+      db.conversations.filter((c) => c.participantIds.includes(uid)).map((c) => [c.id, c])
+    );
+    const logs = db.messages
+      .filter((m) => m.type === 'call' && myConvMap.has(m.conversationId))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 60)
+      .map((m) => {
+        const conv = myConvMap.get(m.conversationId)!;
+        const peerId = conv.participantIds.find((id) => id !== uid) || m.senderId;
+        const peer = userMap.get(peerId);
+        return {
+          ...m,
+          conversationName: conv.isGroup ? conv.name : peer?.displayName || 'Chat',
+          peer: peer ? toPublicUser(peer, uid) : null,
+          direction: m.senderId === uid ? 'outgoing' : 'incoming',
+        };
+      });
+    res.json({ calls: logs });
+  });
+
   router.post('/conversations/:id/messages', requireAuth, (req: AuthedRequest, res) => {
     const db = readDb();
     const conv = db.conversations.find((c) => c.id === req.params.id);
@@ -1560,15 +1625,71 @@ export function createApiRouter() {
     }
     const text = sanitizeText(req.body?.text, 1500);
     const mediaUrl = isSafeMediaUrl(req.body?.mediaUrl) ? req.body.mediaUrl : null;
-    if (!text && !mediaUrl) return res.status(400).json({ error: 'Message content required.' });
-    const msgType = ['text', 'photo', 'video', 'voice'].includes(req.body?.type) ? req.body.type : 'text';
+    const allowedTypes = ['text', 'photo', 'video', 'voice', 'file', 'location', 'call'];
+    const msgType = allowedTypes.includes(req.body?.type) ? req.body.type : 'text';
+
+    let location: { lat: number; lng: number; label?: string; accuracy?: number } | null = null;
+    if (msgType === 'location' && req.body?.location && typeof req.body.location === 'object') {
+      const lat = Number(req.body.location.lat);
+      const lng = Number(req.body.location.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        res.status(400).json({ error: 'Valid latitude and longitude coordinates are required.' });
+        return;
+      }
+      const accRaw = Number(req.body.location.accuracy);
+      location = {
+        lat: Number(lat.toFixed(6)),
+        lng: Number(lng.toFixed(6)),
+        label: sanitizeText(req.body.location.label, 120) || 'Shared location',
+        ...(Number.isFinite(accRaw) && accRaw > 0 ? { accuracy: Math.round(accRaw) } : {}),
+      };
+    }
+
+    let callInfo: { kind: 'audio' | 'video'; status: 'started' | 'missed' | 'declined' | 'ended'; durationSec?: number } | null = null;
+    if (msgType === 'call' && req.body?.callInfo && typeof req.body.callInfo === 'object') {
+      const kind = req.body.callInfo.kind === 'audio' ? 'audio' : 'video';
+      const status = ['started', 'missed', 'declined', 'ended'].includes(req.body.callInfo.status)
+        ? req.body.callInfo.status
+        : 'ended';
+      const dur = Number(req.body.callInfo.durationSec);
+      callInfo = {
+        kind,
+        status,
+        durationSec: Number.isFinite(dur) && dur >= 0 ? Math.round(dur) : 0,
+      };
+    }
+
+    if (!text && !mediaUrl && !location && !callInfo) {
+      return res.status(400).json({ error: 'Message content required.' });
+    }
+
+    const fileName = req.body?.fileName ? sanitizeText(req.body.fileName, 140) : null;
+    const fileSizeRaw = Number(req.body?.fileSize);
+    const fileSize = Number.isFinite(fileSizeRaw) && fileSizeRaw >= 0 ? Math.round(fileSizeRaw) : null;
+    const fileMime = req.body?.fileMime ? sanitizeText(req.body.fileMime, 100) : null;
+
+    const previewText =
+      text ||
+      (msgType === 'location'
+        ? `Location: ${location?.label || 'Pinned location'}`
+        : msgType === 'file'
+          ? `File: ${fileName || 'Attachment'}`
+          : msgType === 'call'
+            ? `${callInfo?.kind === 'video' ? 'Video' : 'Voice'} call (${callInfo?.status || 'ended'})`
+            : `Sent a ${msgType}`);
+
     const message = {
       id: generateId('msg'),
       conversationId: conv.id,
       senderId: req.authUser!.id,
       type: msgType,
-      text,
+      text: previewText,
       mediaUrl,
+      ...(fileName ? { fileName } : {}),
+      ...(fileSize !== null ? { fileSize } : {}),
+      ...(fileMime ? { fileMime } : {}),
+      ...(location ? { location } : {}),
+      ...(callInfo ? { callInfo } : {}),
       replyToId: req.body?.replyToId ? sanitizeText(req.body.replyToId, 80) : null,
       forwardedFrom: req.body?.forwardedFrom ? sanitizeText(req.body.forwardedFrom, 80) : null,
       reactions: [],
@@ -1583,7 +1704,7 @@ export function createApiRouter() {
     broadcastToConversation(conv.participantIds, { type: 'chat:message', conversationId: conv.id, message });
     for (const pid of conv.participantIds) {
       if (pid !== req.authUser!.id) {
-        pushNotification(pid, req.authUser!.id, 'message', req.authUser!.displayName, text || `Sent a ${msgType}`, 'conversation', conv.id);
+        pushNotification(pid, req.authUser!.id, 'message', req.authUser!.displayName, previewText, 'conversation', conv.id);
       }
     }
     res.status(201).json(message);
