@@ -357,7 +357,7 @@ export function MessagesCallView({
             </div>
           )}
 
-          <div className="space-y-1.5 flex-1 overflow-y-auto vyro-scrollbar">
+          <div className="space-y-1.5 flex-1 overflow-y-auto mu-scrollbar">
             {conversations.map((conv) => {
               const peer = conv.participants.find((p) => p.id !== currentUser.id);
               const title = conv.isGroup ? conv.name : peer?.displayName || 'Direct Message';
@@ -442,7 +442,7 @@ export function MessagesCallView({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 vyro-scrollbar max-h-[54vh]">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 mu-scrollbar max-h-[54vh]">
                 {messages.map((m) => {
                   const mine = m.senderId === currentUser.id;
                   const sender = userMap.get(m.senderId);

@@ -12,6 +12,50 @@ export type AppTab =
   | 'settings'
   | 'admin';
 
+export type AccountType = 'personal' | 'creator' | 'business';
+
+export interface NotificationPrefs {
+  likes: boolean;
+  comments: boolean;
+  follows: boolean;
+  messages: boolean;
+  live: boolean;
+  stories: boolean;
+  system: boolean;
+}
+
+export interface AccessibilitySettings {
+  captionsAlwaysOn: boolean;
+  reducedMotion: boolean;
+  highContrast: boolean;
+  fontScale: 'sm' | 'md' | 'lg';
+}
+
+export interface ConnectedAppItem {
+  id: string;
+  name: string;
+  permission: string;
+  connectedAt: string;
+}
+
+export interface OrderItem {
+  id: string;
+  title: string;
+  category: 'subscription' | 'membership' | 'ads';
+  amountInr: number;
+  status: 'paid' | 'pending' | 'refunded';
+  createdAt: string;
+}
+
+export interface SupportTicketItem {
+  id: string;
+  userId: string;
+  subject: string;
+  message: string;
+  status: 'open' | 'resolved';
+  createdAt: string;
+}
+
 export interface UserSettings {
   theme: 'dark' | 'light';
   language: LanguageCode;
@@ -20,6 +64,36 @@ export interface UserSettings {
   autoplay: boolean;
   notificationsEnabled: boolean;
   allowStoryReplies: 'everyone' | 'followers' | 'off';
+  hideLikeCounts?: boolean;
+  hideShareCounts?: boolean;
+  crosspostToNotes?: boolean;
+  crosspostToReels?: boolean;
+  shareStoriesAuto?: boolean;
+  shareLocationInStories?: boolean;
+  allowLiveInvites?: boolean;
+  showActivityInFriendsFeed?: boolean;
+  archiveStoriesAutomatically?: boolean;
+  archivePostsAutomatically?: boolean;
+  allowMediaDownloads?: boolean;
+  saveOriginalPhotos?: boolean;
+  autoTranslate?: boolean;
+  highQualityUploads?: boolean;
+  cellularDataMode?: 'saver' | 'standard' | 'high';
+  quietMode?: boolean;
+  breakReminders?: boolean;
+  tvTheaterMode?: boolean;
+  tabletSplitLayout?: boolean;
+  adPersonalization?: boolean;
+  linkHistoryEnabled?: boolean;
+  crossProfileSync?: boolean;
+  notificationPrefs?: NotificationPrefs;
+  accessibility?: AccessibilitySettings;
+  connectedApps?: ConnectedAppItem[];
+  subscriptions?: {
+    muOne: boolean;
+    muPlus: boolean;
+    updatedAt: string | null;
+  };
   parentalControls: {
     restrictedMode: boolean;
     screenTimeLimitMinutes: number;
@@ -41,11 +115,45 @@ export interface PublicUser {
   isFollowing?: boolean;
   isOnline?: boolean;
   isCreator: boolean;
+  accountType?: AccountType;
   monetizationEnabled: boolean;
   membershipPriceInr: number;
   premiumTier: 'free' | 'plus';
   suspended: boolean;
   createdAt: string;
+}
+
+export interface SettingsSummary {
+  accountType: AccountType;
+  email: string;
+  emailVerified: boolean;
+  maskedMobile: string | null;
+  mobileVerified: boolean;
+  authProvider: string;
+  suspended: boolean;
+  reportsAgainstUser: number;
+  openReportsSubmitted: number;
+  savedVideosCount: number;
+  savedReelsCount: number;
+  archivedStoriesCount: number;
+  highlightsCount: number;
+  watchHistoryCount: number;
+  likesGivenCount: number;
+  commentsCount: number;
+  totalViews: number;
+  uploadsCount: number;
+  activeSessions: number;
+  closeFriendIds: string[];
+  blockedUserIds: string[];
+  orders: OrderItem[];
+  supportTickets: SupportTicketItem[];
+  subscriptions: {
+    muOne: boolean;
+    muPlus: boolean;
+    updatedAt: string | null;
+  };
+  activeMembershipsCount: number;
+  aiConfigured: boolean;
 }
 
 export interface CommentItem {

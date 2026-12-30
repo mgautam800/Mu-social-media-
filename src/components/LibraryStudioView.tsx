@@ -3,7 +3,7 @@ import { Clock, Bookmark, ListVideo, Scissors, Trash2, BarChart3, ShieldCheck, I
 import { apiRequest } from '../lib/api';
 import { formatCount, formatDuration } from '../lib/i18n';
 import type { ClipItem, PlaylistItem, PublicUser, VideoItem } from '../lib/types';
-import { VyroImg } from './MediaElements';
+import { MuImg } from './MediaElements';
 
 export function LibraryStudioView({
   mode,
@@ -131,7 +131,7 @@ export function LibraryStudioView({
                   className="text-left rounded-2xl overflow-hidden bg-white/80 dark:bg-white/[0.045] border border-slate-200 dark:border-white/10 hover:border-violet-500/40 transition-colors"
                 >
                   <div className="aspect-video relative">
-                    <VyroImg src={h.video.thumbnailUrl} alt={h.video.title} className="w-full h-full object-cover" />
+                    <MuImg src={h.video.thumbnailUrl} alt={h.video.title} className="w-full h-full object-cover" />
                     <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-mono-num">
                       {formatDuration(h.video.durationSec)}
                     </span>
@@ -160,7 +160,7 @@ export function LibraryStudioView({
                 onClick={() => onOpenVideo(v)}
                 className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 text-left"
               >
-                <VyroImg src={v.thumbnailUrl} alt={v.title} className="w-20 h-12 rounded-lg object-cover shrink-0" />
+                <MuImg src={v.thumbnailUrl} alt={v.title} className="w-20 h-12 rounded-lg object-cover shrink-0" />
                 <p className="text-sm font-medium text-slate-900 dark:text-white line-clamp-1">{v.title}</p>
               </button>
             ))}
@@ -177,7 +177,7 @@ export function LibraryStudioView({
                 onClick={() => onOpenVideo(v)}
                 className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 text-left"
               >
-                <VyroImg src={v.thumbnailUrl} alt={v.title} className="w-20 h-12 rounded-lg object-cover shrink-0" />
+                <MuImg src={v.thumbnailUrl} alt={v.title} className="w-20 h-12 rounded-lg object-cover shrink-0" />
                 <p className="text-sm font-medium text-slate-900 dark:text-white line-clamp-1">{v.title}</p>
               </button>
             ))}

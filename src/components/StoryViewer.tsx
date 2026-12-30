@@ -3,7 +3,7 @@ import { X, Send, Eye, ChevronLeft, ChevronRight, Lock, Users, Globe } from 'luc
 import { apiRequest } from '../lib/api';
 import { timeAgo } from '../lib/i18n';
 import type { StoryItem, PublicUser } from '../lib/types';
-import { Avatar, VyroImg } from './MediaElements';
+import { Avatar, MuImg } from './MediaElements';
 
 export function StoryViewer({
   stories,
@@ -69,7 +69,7 @@ export function StoryViewer({
       <div className="relative w-full h-full sm:max-w-md sm:h-[88vh] sm:rounded-3xl overflow-hidden bg-[#0E0B1E] flex flex-col">
         {/* Background */}
         {story.mediaUrl ? (
-          <VyroImg src={story.mediaUrl} alt={story.caption} className="absolute inset-0 w-full h-full object-cover" />
+          <MuImg src={story.mediaUrl} alt={story.caption} className="absolute inset-0 w-full h-full object-cover" />
         ) : (
           <div className="absolute inset-0" style={{ background: story.textBackground }} />
         )}

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { VyroDatabase, UserSettings } from './types.ts';
+import type { MuDatabase, UserSettings } from './types.ts';
 
 /**
  * Pure-JS atomic transactional JSON store.
@@ -10,7 +10,7 @@ import type { VyroDatabase, UserSettings } from './types.ts';
  */
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'vyro-db.json');
+const DB_FILE = path.join(DATA_DIR, 'mu-db.json');
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 
 const SUBDIRS = ['videos', 'reels', 'stories', 'avatars', 'chat', 'posts'];
@@ -32,6 +32,56 @@ export function defaultUserSettings(): UserSettings {
     autoplay: true,
     notificationsEnabled: true,
     allowStoryReplies: 'everyone',
+    hideLikeCounts: false,
+    hideShareCounts: false,
+    crosspostToNotes: true,
+    crosspostToReels: true,
+    shareStoriesAuto: false,
+    shareLocationInStories: false,
+    allowLiveInvites: true,
+    showActivityInFriendsFeed: true,
+    archiveStoriesAutomatically: true,
+    archivePostsAutomatically: false,
+    allowMediaDownloads: true,
+    saveOriginalPhotos: false,
+    autoTranslate: false,
+    highQualityUploads: true,
+    cellularDataMode: 'standard',
+    quietMode: false,
+    breakReminders: true,
+    tvTheaterMode: false,
+    tabletSplitLayout: true,
+    adPersonalization: true,
+    linkHistoryEnabled: false,
+    crossProfileSync: true,
+    notificationPrefs: {
+      likes: true,
+      comments: true,
+      follows: true,
+      messages: true,
+      live: true,
+      stories: true,
+      system: true,
+    },
+    accessibility: {
+      captionsAlwaysOn: false,
+      reducedMotion: false,
+      highContrast: false,
+      fontScale: 'md',
+    },
+    connectedApps: [
+      {
+        id: 'app_mu_web',
+        name: 'M&U Web Studio',
+        permission: 'Profile & uploads',
+        connectedAt: new Date().toISOString(),
+      },
+    ],
+    subscriptions: {
+      muOne: false,
+      muPlus: false,
+      updatedAt: null,
+    },
     parentalControls: {
       restrictedMode: false,
       screenTimeLimitMinutes: 120,
@@ -41,7 +91,21 @@ export function defaultUserSettings(): UserSettings {
   };
 }
 
-function createSeedDatabase(): VyroDatabase {
+export function normalizeUserSettings(raw?: Partial<UserSettings> | null): UserSettings {
+  const base = defaultUserSettings();
+  if (!raw) return base;
+  return {
+    ...base,
+    ...raw,
+    notificationPrefs: { ...base.notificationPrefs, ...(raw.notificationPrefs || {}) },
+    accessibility: { ...base.accessibility, ...(raw.accessibility || {}) },
+    connectedApps: Array.isArray(raw.connectedApps) ? raw.connectedApps : base.connectedApps,
+    subscriptions: { ...base.subscriptions, ...(raw.subscriptions || {}) },
+    parentalControls: { ...base.parentalControls, ...(raw.parentalControls || {}) },
+  };
+}
+
+function createSeedDatabase(): MuDatabase {
   const now = Date.now();
   const hoursAgo = (h: number) => new Date(now - h * 3600 * 1000).toISOString();
   const hoursFromNow = (h: number) => new Date(now + h * 3600 * 1000).toISOString();
@@ -61,7 +125,7 @@ function createSeedDatabase(): VyroDatabase {
         id: 'usr_aarav',
         username: 'aarav.lens',
         displayName: 'Aarav Mehta',
-        email: 'aarav@vyro.social',
+        email: 'aarav@meandyou.app',
         passwordHash: null,
         role: 'user',
         bio: 'Cinematographer & street filmmaker capturing night architecture across Asia.',
@@ -91,7 +155,7 @@ function createSeedDatabase(): VyroDatabase {
         id: 'usr_meera',
         username: 'meera.sound',
         displayName: 'Meera Kapoor',
-        email: 'meera@vyro.social',
+        email: 'meera@meandyou.app',
         passwordHash: null,
         role: 'user',
         bio: 'Independent music producer, analog synth sessions & live loft performances.',
@@ -121,7 +185,7 @@ function createSeedDatabase(): VyroDatabase {
         id: 'usr_kabir',
         username: 'kabir.roams',
         displayName: 'Kabir Verma',
-        email: 'kabir@vyro.social',
+        email: 'kabir@meandyou.app',
         passwordHash: null,
         role: 'user',
         bio: 'High-altitude drone stories from Ladakh, Spiti, and the eastern Himalayas.',
@@ -151,7 +215,7 @@ function createSeedDatabase(): VyroDatabase {
         id: 'usr_zoya',
         username: 'zoya.moves',
         displayName: 'Zoya Khan',
-        email: 'zoya@vyro.social',
+        email: 'zoya@meandyou.app',
         passwordHash: null,
         role: 'user',
         bio: 'Choreographer, coffee rituals, and short vertical films made for twilight.',
@@ -592,23 +656,30 @@ function createSeedDatabase(): VyroDatabase {
   };
 }
 
-let cachedDb: VyroDatabase | null = null;
+let cachedDb: MuDatabase | null = null;
 
-export function readDb(): VyroDatabase {
+export function readDb(): MuDatabase {
   ensureStorageDirs();
   if (cachedDb) return cachedDb;
   if (fs.existsSync(DB_FILE)) {
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as VyroDatabase;
+      const parsed = JSON.parse(raw) as MuDatabase;
       if (parsed && Array.isArray(parsed.users) && parsed.settings) {
         if (parsed.settings.adminPinHash === undefined) parsed.settings.adminPinHash = null;
         if (parsed.settings.adminMobile === undefined) parsed.settings.adminMobile = null;
+        if (!Array.isArray(parsed.supportTickets)) parsed.supportTickets = [];
+        for (const u of parsed.users) {
+          u.settings = normalizeUserSettings(u.settings);
+          if (!Array.isArray(u.closeFriends)) u.closeFriends = [];
+          if (!Array.isArray(u.orders)) u.orders = [];
+          if (!u.accountType) u.accountType = u.isCreator ? 'creator' : 'personal';
+        }
         cachedDb = parsed;
         return cachedDb;
       }
     } catch {
-      const backupFile = path.join(DATA_DIR, `vyro-db.corrupt-${Date.now()}.json`);
+      const backupFile = path.join(DATA_DIR, `mu-db.corrupt-${Date.now()}.json`);
       fs.copyFileSync(DB_FILE, backupFile);
     }
   }
@@ -617,10 +688,10 @@ export function readDb(): VyroDatabase {
   return seeded;
 }
 
-export function writeDb(db: VyroDatabase): void {
+export function writeDb(db: MuDatabase): void {
   ensureStorageDirs();
   cachedDb = db;
-  const tempFile = path.join(DATA_DIR, `vyro-db.${process.pid}.tmp`);
+  const tempFile = path.join(DATA_DIR, `mu-db.${process.pid}.tmp`);
   fs.writeFileSync(tempFile, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tempFile, DB_FILE);
 }

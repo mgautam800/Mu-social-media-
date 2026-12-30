@@ -101,7 +101,7 @@ export function SecurityCenterCard({
   };
 
   return (
-    <section className="rounded-3xl p-6 vyro-glass space-y-5">
+    <section className="rounded-3xl p-6 mu-glass space-y-5">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">

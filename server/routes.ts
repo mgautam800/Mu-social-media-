@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import multer from 'multer';
-import { readDb, writeDb, defaultUserSettings, getStorageUsageMb } from './db.ts';
+import { GoogleGenAI } from '@google/genai';
+import { readDb, writeDb, defaultUserSettings, normalizeUserSettings, getStorageUsageMb } from './db.ts';
 import {
   UPLOADS_ROOT,
   ALLOWED_UPLOAD_CATEGORIES,
@@ -121,7 +122,7 @@ export function createApiRouter() {
       status: 'ok',
       platform: db.settings.platformName,
       nodeVersion: process.version,
-      databaseEngine: 'vyro-atomic-json (Termux-compatible, Postgres-ready adapter)',
+      databaseEngine: 'mu-atomic-json (Termux-compatible, Postgres-ready adapter)',
       onlineUsers: getOnlineUserIds().length,
       counts: {
         users: db.users.length,
@@ -580,18 +581,317 @@ export function createApiRouter() {
       res.status(404).json({ error: 'User not found.' });
       return;
     }
+    user.settings = normalizeUserSettings(user.settings);
     const patch = req.body || {};
     if (patch.theme === 'dark' || patch.theme === 'light') user.settings.theme = patch.theme;
     if (patch.language === 'en' || patch.language === 'hi') user.settings.language = patch.language;
-    if (typeof patch.isPrivate === 'boolean') user.settings.isPrivate = patch.isPrivate;
-    if (typeof patch.dataSaver === 'boolean') user.settings.dataSaver = patch.dataSaver;
-    if (typeof patch.autoplay === 'boolean') user.settings.autoplay = patch.autoplay;
-    if (typeof patch.notificationsEnabled === 'boolean') user.settings.notificationsEnabled = patch.notificationsEnabled;
+    const boolKeys = [
+      'isPrivate',
+      'dataSaver',
+      'autoplay',
+      'notificationsEnabled',
+      'hideLikeCounts',
+      'hideShareCounts',
+      'crosspostToNotes',
+      'crosspostToReels',
+      'shareStoriesAuto',
+      'shareLocationInStories',
+      'allowLiveInvites',
+      'showActivityInFriendsFeed',
+      'archiveStoriesAutomatically',
+      'archivePostsAutomatically',
+      'allowMediaDownloads',
+      'saveOriginalPhotos',
+      'autoTranslate',
+      'highQualityUploads',
+      'quietMode',
+      'breakReminders',
+      'tvTheaterMode',
+      'tabletSplitLayout',
+      'adPersonalization',
+      'linkHistoryEnabled',
+      'crossProfileSync',
+    ] as const;
+    for (const k of boolKeys) {
+      if (typeof patch[k] === 'boolean') {
+        user.settings[k] = patch[k];
+      }
+    }
     if (['everyone', 'followers', 'off'].includes(patch.allowStoryReplies)) {
       user.settings.allowStoryReplies = patch.allowStoryReplies;
     }
+    if (['saver', 'standard', 'high'].includes(patch.cellularDataMode)) {
+      user.settings.cellularDataMode = patch.cellularDataMode;
+    }
+    if (patch.notificationPrefs && typeof patch.notificationPrefs === 'object') {
+      const np = patch.notificationPrefs;
+      const npKeys = ['likes', 'comments', 'follows', 'messages', 'live', 'stories', 'system'] as const;
+      for (const nk of npKeys) {
+        if (typeof np[nk] === 'boolean') user.settings.notificationPrefs[nk] = np[nk];
+      }
+    }
+    if (patch.accessibility && typeof patch.accessibility === 'object') {
+      const ac = patch.accessibility;
+      if (typeof ac.captionsAlwaysOn === 'boolean') user.settings.accessibility.captionsAlwaysOn = ac.captionsAlwaysOn;
+      if (typeof ac.reducedMotion === 'boolean') user.settings.accessibility.reducedMotion = ac.reducedMotion;
+      if (typeof ac.highContrast === 'boolean') user.settings.accessibility.highContrast = ac.highContrast;
+      if (['sm', 'md', 'lg'].includes(ac.fontScale)) user.settings.accessibility.fontScale = ac.fontScale;
+    }
     writeDb(db);
     res.json({ settings: user.settings });
+  });
+
+  // Aggregated real summary for Settings & Activity hub
+  router.get('/settings/summary', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const user = db.users.find((u) => u.id === req.authUser!.id);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    user.settings = normalizeUserSettings(user.settings);
+    const uid = user.id;
+    const now = Date.now();
+
+    const myVideos = db.videos.filter((v) => v.authorId === uid);
+    const myReels = db.reels.filter((r) => r.authorId === uid);
+    const likesGivenCount =
+      db.videos.filter((v) => v.likes.includes(uid)).length +
+      db.reels.filter((r) => r.likes.includes(uid)).length +
+      db.posts.filter((p) => p.likes.includes(uid)).length;
+    const commentsCount =
+      db.videos.reduce((s, v) => s + v.comments.filter((c) => c.authorId === uid).length, 0) +
+      db.reels.reduce((s, r) => s + r.comments.filter((c) => c.authorId === uid).length, 0) +
+      db.posts.reduce((s, p) => s + p.comments.filter((c) => c.authorId === uid).length, 0);
+    const totalViews = myVideos.reduce((s, v) => s + v.views, 0) + myReels.reduce((s, r) => s + r.views, 0);
+
+    const reportsAgainstUser = db.reports.filter(
+      (r) => (r.targetType === 'user' && r.targetId === uid) || (r.status === 'open' && myVideos.some((v) => v.id === r.targetId))
+    ).length;
+    const openReportsSubmitted = db.reports.filter((r) => r.reporterId === uid && r.status === 'open').length;
+    const activeMembershipsCount = db.memberships.filter((m) => m.memberId === uid && m.status === 'active').length;
+    const activeSessions = db.sessions.filter((s) => s.userId === uid && s.expiresAt > now).length;
+    const supportTickets = (db.supportTickets || []).filter((t) => t.userId === uid).slice(0, 20);
+
+    res.json({
+      accountType: user.accountType || (user.isCreator ? 'creator' : 'personal'),
+      email: user.email,
+      emailVerified: Boolean(user.emailVerified),
+      maskedMobile: user.mobile ? maskMobile(user.mobile) : null,
+      mobileVerified: Boolean(user.mobileVerified),
+      authProvider: user.authProvider || 'local',
+      suspended: Boolean(user.suspended),
+      reportsAgainstUser,
+      openReportsSubmitted,
+      savedVideosCount: user.savedVideoIds.length,
+      savedReelsCount: user.savedReelIds.length,
+      archivedStoriesCount: db.stories.filter((s) => s.authorId === uid).length,
+      highlightsCount: db.highlights.filter((h) => h.authorId === uid).length,
+      watchHistoryCount: user.watchHistory.length,
+      likesGivenCount,
+      commentsCount,
+      totalViews,
+      uploadsCount: myVideos.length + myReels.length,
+      activeSessions,
+      closeFriendIds: user.closeFriends || [],
+      blockedUserIds: user.blockedUsers || [],
+      orders: (user.orders || []).slice(0, 30),
+      supportTickets,
+      subscriptions: user.settings.subscriptions,
+      activeMembershipsCount,
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
+    });
+  });
+
+  // Toggle Close Friends list
+  router.post('/users/:id/close-friend', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const me = db.users.find((u) => u.id === req.authUser!.id);
+    if (!me) return res.status(404).json({ error: 'Account not found.' });
+    const targetId = req.params.id;
+    if (targetId === me.id) return res.status(400).json({ error: 'You cannot add yourself to Close Friends.' });
+    if (!db.users.some((u) => u.id === targetId)) return res.status(404).json({ error: 'User not found.' });
+    if (!Array.isArray(me.closeFriends)) me.closeFriends = [];
+    const exists = me.closeFriends.includes(targetId);
+    me.closeFriends = exists ? me.closeFriends.filter((id) => id !== targetId) : [...me.closeFriends, targetId];
+    writeDb(db);
+    res.json({ isCloseFriend: !exists, closeFriendIds: me.closeFriends });
+  });
+
+  // Switch Profile Type (personal / creator / business)
+  router.post('/profile/account-type', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const me = db.users.find((u) => u.id === req.authUser!.id);
+    if (!me) return res.status(404).json({ error: 'Account not found.' });
+    const nextType = req.body?.accountType;
+    if (!['personal', 'creator', 'business'].includes(nextType)) {
+      res.status(400).json({ error: 'Invalid account type.' });
+      return;
+    }
+    me.accountType = nextType;
+    me.isCreator = nextType !== 'personal';
+    writeDb(db);
+    res.json({ accountType: me.accountType, user: toPublicUser(me, me.id) });
+  });
+
+  // Toggle M&U One / M&U Plus subscriptions (records order receipt in account history)
+  router.post('/subscriptions/toggle', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const me = db.users.find((u) => u.id === req.authUser!.id);
+    if (!me) return res.status(404).json({ error: 'Account not found.' });
+    me.settings = normalizeUserSettings(me.settings);
+    const rawPlan = req.body?.plan;
+    if (rawPlan !== 'muOne' && rawPlan !== 'muPlus') {
+      res.status(400).json({ error: 'Invalid subscription plan.' });
+      return;
+    }
+    const plan: 'muOne' | 'muPlus' = rawPlan;
+    const nextActive = !me.settings.subscriptions[plan];
+    me.settings.subscriptions[plan] = nextActive;
+    me.settings.subscriptions.updatedAt = new Date().toISOString();
+    if (plan === 'muPlus') {
+      me.premiumTier = nextActive ? 'plus' : 'free';
+    }
+    if (nextActive) {
+      if (!Array.isArray(me.orders)) me.orders = [];
+      me.orders.unshift({
+        id: generateId('ord'),
+        title: plan === 'muOne' ? 'M&U One Monthly (Preview State)' : 'M&U Plus Monthly (Preview State)',
+        category: 'subscription',
+        amountInr: plan === 'muOne' ? 149 : 299,
+        status: 'paid',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    writeDb(db);
+    logAudit(me.id, 'subscription:toggle', `${plan}=${nextActive}`);
+    res.json({
+      subscriptions: me.settings.subscriptions,
+      orders: me.orders || [],
+      user: toPublicUser(me, me.id),
+    });
+  });
+
+  // Remove a connected app/website permission
+  router.post('/profile/connected-apps/:id/remove', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const me = db.users.find((u) => u.id === req.authUser!.id);
+    if (!me) return res.status(404).json({ error: 'Account not found.' });
+    me.settings = normalizeUserSettings(me.settings);
+    me.settings.connectedApps = me.settings.connectedApps.filter((a) => a.id !== req.params.id);
+    writeDb(db);
+    res.json({ connectedApps: me.settings.connectedApps });
+  });
+
+  // Support Tickets (Help Center)
+  router.get('/support/tickets', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const list = (db.supportTickets || []).filter((t) => t.userId === req.authUser!.id);
+    res.json({ tickets: list });
+  });
+
+  router.post('/support/tickets', requireAuth, rateLimit(60_000, 10, 'support_ticket'), (req: AuthedRequest, res) => {
+    const subject = sanitizeText(req.body?.subject, 120);
+    const message = sanitizeText(req.body?.message, 1500);
+    if (!subject || !message) {
+      res.status(400).json({ error: 'Subject and message are required.' });
+      return;
+    }
+    const db = readDb();
+    if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+    const ticket = {
+      id: generateId('tkt'),
+      userId: req.authUser!.id,
+      subject,
+      message,
+      status: 'open' as const,
+      createdAt: new Date().toISOString(),
+    };
+    db.supportTickets.unshift(ticket);
+    writeDb(db);
+    res.status(201).json({ ticket });
+  });
+
+  // Downloadable Personal Data Export (Privacy Center)
+  router.get('/profile/export', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const me = db.users.find((u) => u.id === req.authUser!.id);
+    if (!me) return res.status(404).json({ error: 'Account not found.' });
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      platform: 'M&U (Me and You)',
+      account: {
+        id: me.id,
+        username: me.username,
+        displayName: me.displayName,
+        email: me.email,
+        emailVerified: me.emailVerified,
+        maskedMobile: me.mobile ? maskMobile(me.mobile) : null,
+        bio: me.bio,
+        accountType: me.accountType || 'creator',
+        createdAt: me.createdAt,
+      },
+      settings: normalizeUserSettings(me.settings),
+      followersCount: me.followers.length,
+      followingCount: me.following.length,
+      closeFriendsCount: (me.closeFriends || []).length,
+      blockedUsersCount: me.blockedUsers.length,
+      videos: db.videos.filter((v) => v.authorId === me.id),
+      reels: db.reels.filter((r) => r.authorId === me.id),
+      stories: db.stories.filter((s) => s.authorId === me.id),
+      posts: db.posts.filter((p) => p.authorId === me.id),
+      orders: me.orders || [],
+      supportTickets: (db.supportTickets || []).filter((t) => t.userId === me.id),
+      watchHistory: me.watchHistory,
+    };
+    res.setHeader('Content-Disposition', `attachment; filename="mu-data-export-${me.username}.json"`);
+    res.json(payload);
+  });
+
+  // Server-side M&U AI & AI Support Assistant (powered by Gemini Interactions API)
+  router.post('/ai/assist', attachOptionalAuth, rateLimit(60_000, 20, 'ai_assist'), async (req: AuthedRequest, res) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'M&U AI is not configured yet. Please add GEMINI_API_KEY in AI Studio Settings > Secrets.',
+      });
+      return;
+    }
+    const prompt = sanitizeText(req.body?.prompt, 1200);
+    const mode = req.body?.mode === 'support' ? 'support' : 'assistant';
+    if (!prompt) {
+      res.status(400).json({ error: 'Please type a question or message.' });
+      return;
+    }
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const systemInstruction =
+        mode === 'support'
+          ? 'You are M&U AI Support Assistant for the M&U (Me and You) social media app. Help users concisely with account privacy, Close Friends, blocked users, notifications, creator tools, subscriptions, data export, and reporting issues. Answer in the same language the user writes in (English or Hindi/Hinglish). Never ask for passwords, OTPs, or API keys.'
+          : 'You are M&U AI, a friendly creative assistant inside the M&U (Me and You) social media platform. Give concise, helpful answers for reel captions, video ideas, hashtags, titles, and everyday questions. Answer in the same language the user uses (English or Hindi/Hinglish).';
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction: systemInstruction,
+        store: false,
+      });
+      const reply = interaction.output_text?.trim();
+      if (!reply) {
+        res.status(502).json({ error: 'AI returned an empty response. Please try again.' });
+        return;
+      }
+      res.json({ reply, mode });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Unable to reach M&U AI right now.';
+      const bodyStr = String((err as { body?: unknown })?.body || '');
+      if (raw.includes('API_KEY_INVALID') || bodyStr.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || bodyStr.includes('PERMISSION_DENIED')) {
+        res.status(503).json({
+          error: 'Please check or select a valid Gemini API key in AI Studio Settings > Secrets to use M&U AI.',
+        });
+        return;
+      }
+      res.status(502).json({ error: raw });
+    }
   });
 
   router.post('/users/:id/follow', requireAuth, (req: AuthedRequest, res) => {
@@ -641,6 +941,9 @@ export function createApiRouter() {
     db.reels = db.reels.filter((r) => r.authorId !== userId);
     db.stories = db.stories.filter((s) => s.authorId !== userId);
     db.posts = db.posts.filter((p) => p.authorId !== userId);
+    if (Array.isArray(db.supportTickets)) {
+      db.supportTickets = db.supportTickets.filter((t) => t.userId !== userId);
+    }
     writeDb(db);
     res.json({ ok: true, message: 'Account and owned content deleted.' });
   });
@@ -1558,7 +1861,7 @@ export function createApiRouter() {
     const envPinConfigured = Boolean(process.env.MU_ADMIN_PIN && process.env.MU_ADMIN_PIN.trim());
     const envMobileRaw = process.env.MU_ADMIN_MOBILE?.trim() || '';
     const envMobileConfigured = Boolean(normalizeMobile(envMobileRaw));
-    const envPasswordConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
+    const envPasswordConfigured = Boolean(process.env.MU_ADMIN_PASSWORD && process.env.MU_ADMIN_PASSWORD.trim());
     const dbPinConfigured = Boolean(db.settings.adminPinHash);
     const activeMobile = envMobileConfigured ? envMobileRaw : db.settings.adminMobile || '';
     const pinConfigured = envPinConfigured || dbPinConfigured;
@@ -1753,14 +2056,14 @@ export function createApiRouter() {
     res.json({ ok: true });
   });
 
-  // Legacy password claim/login kept strictly for explicit VYRO_ADMIN_PASSWORD override (cannot bypass PIN+OTP)
+  // Legacy password claim/login kept strictly for explicit MU_ADMIN_PASSWORD override (cannot bypass PIN+OTP)
   router.post('/admin/claim', rateLimit(60_000, 10, 'admin_claim'), (req, res) => {
     const db = readDb();
     if (db.settings.adminPinHash || process.env.MU_ADMIN_PIN?.trim()) {
       res.status(403).json({ error: 'Admin console is protected by PIN + Mobile OTP.' });
       return;
     }
-    const envConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
+    const envConfigured = Boolean(process.env.MU_ADMIN_PASSWORD && process.env.MU_ADMIN_PASSWORD.trim());
     if (envConfigured) {
       res.status(403).json({ error: 'Admin password is managed by server environment configuration.' });
       return;
@@ -1783,7 +2086,7 @@ export function createApiRouter() {
   });
 
   router.post('/admin/login', rateLimit(60_000, 12, 'admin_login'), (req, res) => {
-    const envConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
+    const envConfigured = Boolean(process.env.MU_ADMIN_PASSWORD && process.env.MU_ADMIN_PASSWORD.trim());
     if (!envConfigured) {
       res.status(403).json({ error: 'Use Admin PIN + Mobile OTP to unlock the Admin Console.' });
       return;

@@ -19,7 +19,7 @@ import {
 import { apiRequest } from '../lib/api';
 import { formatCount, timeAgo } from '../lib/i18n';
 import type { PublicUser, ReelItem } from '../lib/types';
-import { Avatar, VerifiedIcon, VyroImg } from './MediaElements';
+import { Avatar, VerifiedIcon, MuImg } from './MediaElements';
 
 export function ReelsView({
   reels,
@@ -193,7 +193,7 @@ export function ReelsView({
   };
 
   return (
-    <div className="flex flex-col lg:flex-row items-center justify-center gap-5 vyro-enter -mx-4 sm:mx-0">
+    <div className="flex flex-col lg:flex-row items-center justify-center gap-5 mu-enter -mx-4 sm:mx-0">
       {/* Instagram / TikTok Style Full-Height Vertical Scroll Feed */}
       <div className="relative w-full sm:max-w-[420px] h-[calc(100dvh-8.25rem)] sm:h-[82vh] sm:min-h-[560px] sm:max-h-[820px] sm:rounded-3xl overflow-hidden bg-black shadow-2xl sm:border border-white/15">
         {/* Floating Translucent Top Switcher (Instagram/TikTok style) */}
@@ -287,7 +287,7 @@ export function ReelsView({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <VyroImg src={reel.coverUrl} alt={reel.caption} className="w-full h-full object-cover" />
+                  <MuImg src={reel.coverUrl} alt={reel.caption} className="w-full h-full object-cover" />
                 )}
 
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/88 via-transparent to-black/20" />
@@ -431,7 +431,7 @@ export function ReelsView({
                 {showCommentsFor === reel.id && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute inset-x-0 bottom-0 h-[62%] z-30 bg-[#120F24]/95 backdrop-blur-2xl rounded-t-3xl p-4 flex flex-col text-white border-t border-white/15 vyro-enter"
+                    className="absolute inset-x-0 bottom-0 h-[62%] z-30 bg-[#120F24]/95 backdrop-blur-2xl rounded-t-3xl p-4 flex flex-col text-white border-t border-white/15 mu-enter"
                   >
                     <div className="flex items-center justify-between pb-3 border-b border-white/10">
                       <span className="text-sm font-semibold">Comments ({reel.comments.length})</span>
@@ -439,7 +439,7 @@ export function ReelsView({
                         <X className="w-5 h-5" />
                       </button>
                     </div>
-                    <div className="flex-1 overflow-y-auto py-3 space-y-3 vyro-scrollbar">
+                    <div className="flex-1 overflow-y-auto py-3 space-y-3 mu-scrollbar">
                       {reel.comments.map((c) => (
                         <div key={c.id} className="text-sm">
                           <span className="font-semibold mr-2">{c.author?.displayName || 'User'}</span>
@@ -476,7 +476,7 @@ export function ReelsView({
           <button
             disabled={activeIndex === 0}
             onClick={() => scrollToIndex(activeIndex - 1)}
-            className="w-11 h-11 rounded-full vyro-glass flex items-center justify-center disabled:opacity-35 text-slate-800 dark:text-white hover:scale-105 transition-transform"
+            className="w-11 h-11 rounded-full mu-glass flex items-center justify-center disabled:opacity-35 text-slate-800 dark:text-white hover:scale-105 transition-transform"
             aria-label="Previous reel"
           >
             <ChevronUp className="w-5 h-5" />
@@ -504,7 +504,7 @@ export function ReelsView({
           {activeIndex >= visible.length - 1 ? (
             <button
               onClick={() => scrollToIndex(0)}
-              className="w-11 h-11 rounded-full vyro-glass flex items-center justify-center text-violet-500 hover:scale-105 transition-transform"
+              className="w-11 h-11 rounded-full mu-glass flex items-center justify-center text-violet-500 hover:scale-105 transition-transform"
               aria-label="Loop back to first reel"
               title="Back to top"
             >
@@ -513,7 +513,7 @@ export function ReelsView({
           ) : (
             <button
               onClick={() => scrollToIndex(activeIndex + 1)}
-              className="w-11 h-11 rounded-full vyro-glass flex items-center justify-center text-slate-800 dark:text-white hover:scale-105 transition-transform"
+              className="w-11 h-11 rounded-full mu-glass flex items-center justify-center text-slate-800 dark:text-white hover:scale-105 transition-transform"
               aria-label="Next reel"
             >
               <ChevronDown className="w-5 h-5" />

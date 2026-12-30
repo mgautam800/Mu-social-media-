@@ -15,7 +15,7 @@ import {
 import { apiRequest } from '../lib/api';
 import { formatCount, formatDuration, timeAgo } from '../lib/i18n';
 import type { PublicUser, VideoItem, CommentItem } from '../lib/types';
-import { Avatar, VerifiedIcon, VyroImg } from './MediaElements';
+import { Avatar, VerifiedIcon, MuImg } from './MediaElements';
 
 export function VideoPlayerModal({
   video,
@@ -168,7 +168,7 @@ export function VideoPlayerModal({
             />
           ) : (
             <div className="relative w-full h-full">
-              <VyroImg src={video.thumbnailUrl} alt={video.title} className="w-full h-full object-cover opacity-85" />
+              <MuImg src={video.thumbnailUrl} alt={video.title} className="w-full h-full object-cover opacity-85" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col items-center justify-center text-white p-6 text-center">
                 <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center mb-3">
                   <Play className="w-7 h-7 fill-white ml-1" />

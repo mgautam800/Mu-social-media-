@@ -31,7 +31,7 @@ import type {
   UserSettings,
   VideoItem,
 } from './lib/types';
-import { Avatar, VerifiedIcon, VyroImg } from './components/MediaElements';
+import { Avatar, VerifiedIcon, MuImg } from './components/MediaElements';
 import { AuthModal } from './components/AuthModal';
 import { StoryViewer } from './components/StoryViewer';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
@@ -103,11 +103,15 @@ export default function App() {
     }, 2800);
   }, []);
 
-  // Sync Tailwind v4 class-based dark mode
+  // Sync Tailwind v4 class-based dark mode & accessibility preferences
   useEffect(() => {
-    const isDark = settings.theme === 'dark';
-    document.documentElement.classList.toggle('dark', isDark);
-  }, [settings.theme]);
+    const root = document.documentElement;
+    root.classList.toggle('dark', settings.theme === 'dark');
+    root.classList.toggle('mu-high-contrast', Boolean(settings.accessibility?.highContrast));
+    root.classList.toggle('mu-reduced-motion', Boolean(settings.accessibility?.reducedMotion));
+    const fs = settings.accessibility?.fontScale || 'md';
+    root.style.fontSize = fs === 'sm' ? '14px' : fs === 'lg' ? '18px' : '16px';
+  }, [settings.theme, settings.accessibility]);
 
   const loadFeeds = useCallback(async () => {
     try {
@@ -302,8 +306,8 @@ export default function App() {
     <div
       className={`min-h-screen transition-colors ${
         settings.theme === 'dark'
-          ? 'bg-[#080712] text-[#F4F3FA] vyro-ambient-dark'
-          : 'bg-[#F6F5FA] text-[#11101B] vyro-ambient-light'
+          ? 'bg-[#080712] text-[#F4F3FA] mu-ambient-dark'
+          : 'bg-[#F6F5FA] text-[#11101B] mu-ambient-light'
       }`}
     >
       {/* Desktop Left Rail */}
@@ -484,7 +488,7 @@ export default function App() {
                 </button>
               )}
             </div>
-            <div className="max-h-64 overflow-y-auto space-y-2 vyro-scrollbar">
+            <div className="max-h-64 overflow-y-auto space-y-2 mu-scrollbar">
               {notifications.map((n) => (
                 <div key={n.id} className={`p-2.5 rounded-xl text-xs ${n.read ? 'opacity-65' : 'bg-violet-500/10'}`}>
                   <p className="font-semibold text-slate-900 dark:text-white">{n.title}</p>
@@ -499,7 +503,7 @@ export default function App() {
         )}
 
         {/* Active View */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+        <main className={`flex-1 w-full ${settings.tvTheaterMode ? 'max-w-[1600px]' : 'max-w-7xl'} mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10`}>
           {tab === 'home' && (
             <div className="space-y-8">
               {/* Quick Sub-navigation row for mobile access to Live / Library / Studio / Admin */}
@@ -597,10 +601,10 @@ export default function App() {
                     <article
                       key={v.id}
                       onClick={() => setActiveVideo(v)}
-                      className="group cursor-pointer rounded-3xl overflow-hidden vyro-glass vyro-glass-hover"
+                      className="group cursor-pointer rounded-3xl overflow-hidden mu-glass mu-glass-hover"
                     >
                       <div className="relative aspect-video overflow-hidden bg-slate-900">
-                        <VyroImg
+                        <MuImg
                           src={v.thumbnailUrl}
                           alt={v.title}
                           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
@@ -656,7 +660,7 @@ export default function App() {
                       onClick={() => setTab('reels')}
                       className="group relative aspect-[9/14] rounded-2xl overflow-hidden bg-slate-900 text-left border border-white/10"
                     >
-                      <VyroImg
+                      <MuImg
                         src={r.coverUrl}
                         alt={r.caption}
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
@@ -678,7 +682,7 @@ export default function App() {
                   <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
                     {t(lang, 'trendingCreators')}
                   </h2>
-                  <div className="divide-y divide-slate-200/70 dark:divide-white/[0.08] rounded-3xl vyro-glass px-4">
+                  <div className="divide-y divide-slate-200/70 dark:divide-white/[0.08] rounded-3xl mu-glass px-4">
                     {users.slice(0, 4).map((u) => (
                       <div key={u.id} className="py-3.5 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
@@ -719,7 +723,7 @@ export default function App() {
                       return (
                         <article
                           key={p.id}
-                          className="rounded-3xl p-5 vyro-glass space-y-3"
+                          className="rounded-3xl p-5 mu-glass space-y-3"
                         >
                           <div className="flex items-center gap-3">
                             <Avatar user={p.author} size="sm" />
@@ -732,7 +736,7 @@ export default function App() {
                           </div>
                           <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">{p.text}</p>
                           {p.imageUrl && (
-                            <VyroImg src={p.imageUrl} alt="Community post" className="w-full max-h-72 object-cover rounded-2xl" />
+                            <MuImg src={p.imageUrl} alt="Community post" className="w-full max-h-72 object-cover rounded-2xl" />
                           )}
                           {p.pollOptions.length > 0 && (
                             <div className="space-y-2 pt-1">
@@ -829,6 +833,7 @@ export default function App() {
             <ProfileSettingsView
               mode={tab}
               currentUser={currentUser}
+              users={users}
               settings={settings}
               emailVerified={emailVerified}
               videos={videos}

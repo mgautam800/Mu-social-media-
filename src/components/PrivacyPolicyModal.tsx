@@ -84,7 +84,7 @@ export function PrivacyPolicyModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl max-h-[88vh] rounded-3xl vyro-glass-elevated flex flex-col overflow-hidden vyro-enter">
+      <div className="w-full max-w-2xl max-h-[88vh] rounded-3xl mu-glass-elevated flex flex-col overflow-hidden mu-enter">
         <div className="px-6 py-4 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0" />
@@ -116,7 +116,7 @@ export function PrivacyPolicyModal({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 vyro-scrollbar">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 mu-scrollbar">
           {sections.map((s) => (
             <section key={s.title} className="space-y-1.5">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{s.title}</h3>

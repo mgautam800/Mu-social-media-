@@ -253,7 +253,7 @@ export function AdminConsoleView({
 
   if (!overview) {
     return (
-      <div className="max-w-md mx-auto space-y-4 vyro-enter">
+      <div className="max-w-md mx-auto space-y-4 mu-enter">
         {onBackToSettings && (
           <button
             onClick={onBackToSettings}
@@ -263,7 +263,7 @@ export function AdminConsoleView({
           </button>
         )}
 
-        <div className="rounded-3xl p-7 vyro-glass-elevated space-y-5">
+        <div className="rounded-3xl p-7 mu-glass-elevated space-y-5">
           <div className="space-y-1.5">
             <div className="w-11 h-11 rounded-2xl bg-violet-600/15 text-violet-500 flex items-center justify-center mb-2">
               <ShieldAlert className="w-6 h-6" />
@@ -481,7 +481,7 @@ export function AdminConsoleView({
   };
 
   return (
-    <div className="space-y-6 vyro-enter">
+    <div className="space-y-6 mu-enter">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">Admin Console</h1>
@@ -493,7 +493,7 @@ export function AdminConsoleView({
           {onBackToSettings && (
             <button
               onClick={onBackToSettings}
-              className="px-4 py-2 rounded-xl vyro-glass text-xs font-medium text-slate-800 dark:text-white"
+              className="px-4 py-2 rounded-xl mu-glass text-xs font-medium text-slate-800 dark:text-white"
             >
               Settings
             </button>
@@ -509,19 +509,19 @@ export function AdminConsoleView({
 
       {/* Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl p-4 vyro-glass">
+        <div className="rounded-2xl p-4 mu-glass">
           <p className="text-xs text-slate-500 flex items-center gap-1.5"><Users className="w-3.5 h-3.5" /> Users</p>
           <p className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-1">{overview.metrics.users}</p>
         </div>
-        <div className="rounded-2xl p-4 vyro-glass">
+        <div className="rounded-2xl p-4 mu-glass">
           <p className="text-xs text-slate-500 flex items-center gap-1.5"><Flag className="w-3.5 h-3.5" /> Open Reports</p>
           <p className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-1">{overview.metrics.openReports}</p>
         </div>
-        <div className="rounded-2xl p-4 vyro-glass">
+        <div className="rounded-2xl p-4 mu-glass">
           <p className="text-xs text-slate-500 flex items-center gap-1.5"><HardDrive className="w-3.5 h-3.5" /> Uploads Storage</p>
           <p className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-1">{overview.storage.uploadsMb} MB</p>
         </div>
-        <div className="rounded-2xl p-4 vyro-glass">
+        <div className="rounded-2xl p-4 mu-glass">
           <p className="text-xs text-slate-500 flex items-center gap-1.5"><Server className="w-3.5 h-3.5" /> Server Memory</p>
           <p className="font-mono-num text-2xl font-semibold text-slate-900 dark:text-white mt-1">{overview.server.memoryMb} MB</p>
         </div>
@@ -529,7 +529,7 @@ export function AdminConsoleView({
 
       {/* User Management & Settings */}
       <div className="grid lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-8 rounded-3xl p-5 vyro-glass space-y-3 overflow-x-auto">
+        <section className="lg:col-span-8 rounded-3xl p-5 mu-glass space-y-3 overflow-x-auto">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">User Management</h2>
           <table className="w-full text-sm min-w-[460px]">
             <thead className="text-xs text-slate-500 border-b border-slate-200 dark:border-white/10">
@@ -557,7 +557,7 @@ export function AdminConsoleView({
           </table>
         </section>
 
-        <section className="lg:col-span-4 rounded-3xl p-5 vyro-glass space-y-3">
+        <section className="lg:col-span-4 rounded-3xl p-5 mu-glass space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Platform Settings</h2>
           {[
             { key: 'allowRegistrations' as const, label: 'Allow registrations' },
@@ -578,7 +578,7 @@ export function AdminConsoleView({
       </div>
 
       {/* Rotate Admin PIN & OTP Mobile */}
-      <section className="rounded-3xl p-5 vyro-glass space-y-3">
+      <section className="rounded-3xl p-5 mu-glass space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
@@ -623,7 +623,7 @@ export function AdminConsoleView({
 
       {/* Reports & Moderation */}
       <div className="grid lg:grid-cols-2 gap-6">
-        <section className="rounded-3xl p-5 vyro-glass space-y-3">
+        <section className="rounded-3xl p-5 mu-glass space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Reports Queue</h2>
           {overview.reports.map((r) => (
             <div key={r.id} className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-white/10 text-sm">
@@ -641,7 +641,7 @@ export function AdminConsoleView({
           {overview.reports.length === 0 && <p className="text-xs text-slate-500">No reports submitted.</p>}
         </section>
 
-        <section className="rounded-3xl p-5 vyro-glass space-y-3">
+        <section className="rounded-3xl p-5 mu-glass space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Content Moderation</h2>
           {overview.videos.slice(0, 5).map((v) => (
             <div key={v.id} className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-white/10 text-sm">

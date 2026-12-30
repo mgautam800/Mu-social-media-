@@ -42,7 +42,7 @@ export function safeEqualStrings(aStr: string, bStr: string): boolean {
 }
 
 export function verifyEnvAdminPassword(candidate: string): boolean {
-  const envPass = process.env.VYRO_ADMIN_PASSWORD;
+  const envPass = process.env.MU_ADMIN_PASSWORD;
   if (!envPass || !envPass.trim() || !candidate) return false;
   return safeEqualStrings(candidate, envPass);
 }
@@ -183,6 +183,7 @@ export function toPublicUser(user: UserRecord, viewerId?: string | null): Public
     followingCount: user.following.length,
     isFollowing: viewerId ? user.followers.includes(viewerId) : false,
     isCreator: user.isCreator,
+    accountType: user.accountType || (user.isCreator ? 'creator' : 'personal'),
     monetizationEnabled: user.monetizationEnabled,
     membershipPriceInr: user.membershipPriceInr,
     premiumTier: user.premiumTier,

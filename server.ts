@@ -81,11 +81,11 @@ async function bootstrap() {
   }
 
   server.listen(port, '0.0.0.0', () => {
-    console.log(`VYRO server running on http://0.0.0.0:${port}`);
+    console.log(`M&U server running on http://0.0.0.0:${port}`);
   });
 }
 
 bootstrap().catch((err) => {
-  console.error('VYRO server failed to start:', err);
+  console.error('M&U server failed to start:', err);
   process.exit(1);
 });

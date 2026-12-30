@@ -3,7 +3,7 @@ import { Radio, Users, Heart, Send, Flag, Square } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { timeAgo } from '../lib/i18n';
 import type { LiveStreamItem, PublicUser } from '../lib/types';
-import { Avatar, VyroImg } from './MediaElements';
+import { Avatar, MuImg } from './MediaElements';
 
 interface WsPayload {
   type: string;
@@ -174,7 +174,7 @@ export function LiveStreamView({
             {hostingId === active.id ? (
               <video ref={hostVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
             ) : (
-              <VyroImg src={active.coverUrl} alt={active.title} className="w-full h-full object-cover opacity-80" />
+              <MuImg src={active.coverUrl} alt={active.title} className="w-full h-full object-cover opacity-80" />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/45 p-5 flex flex-col justify-between text-white">
               <div className="flex items-center justify-between gap-2">
@@ -234,7 +234,7 @@ export function LiveStreamView({
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white pb-3 border-b border-slate-200 dark:border-white/10">
               Live chat
             </h3>
-            <div className="flex-1 overflow-y-auto py-3 space-y-2.5 vyro-scrollbar">
+            <div className="flex-1 overflow-y-auto py-3 space-y-2.5 mu-scrollbar">
               {active.comments.map((c) => (
                 <div key={c.id} className="text-sm">
                   <span className="font-semibold text-violet-600 dark:text-cyan-400 mr-2">{c.displayName}</span>

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Film, CheckCircle2 } from 'lucide-react';
 import type { PublicUser } from '../lib/types';
 
-export function VyroImg({
+export function MuImg({
   src,
   alt,
   className = '',

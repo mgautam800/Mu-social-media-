@@ -2,6 +2,56 @@ export type UserRole = 'user' | 'admin';
 
 export type LanguageCode = 'en' | 'hi';
 
+export type AccountType = 'personal' | 'creator' | 'business';
+
+export interface NotificationPrefs {
+  likes: boolean;
+  comments: boolean;
+  follows: boolean;
+  messages: boolean;
+  live: boolean;
+  stories: boolean;
+  system: boolean;
+}
+
+export interface AccessibilitySettings {
+  captionsAlwaysOn: boolean;
+  reducedMotion: boolean;
+  highContrast: boolean;
+  fontScale: 'sm' | 'md' | 'lg';
+}
+
+export interface ConnectedAppRecord {
+  id: string;
+  name: string;
+  permission: string;
+  connectedAt: string;
+}
+
+export interface SubscriptionState {
+  muOne: boolean;
+  muPlus: boolean;
+  updatedAt: string | null;
+}
+
+export interface OrderRecord {
+  id: string;
+  title: string;
+  category: 'subscription' | 'membership' | 'ads';
+  amountInr: number;
+  status: 'paid' | 'pending' | 'refunded';
+  createdAt: string;
+}
+
+export interface SupportTicketRecord {
+  id: string;
+  userId: string;
+  subject: string;
+  message: string;
+  status: 'open' | 'resolved';
+  createdAt: string;
+}
+
 export interface UserSettings {
   theme: 'dark' | 'light';
   language: LanguageCode;
@@ -10,6 +60,32 @@ export interface UserSettings {
   autoplay: boolean;
   notificationsEnabled: boolean;
   allowStoryReplies: 'everyone' | 'followers' | 'off';
+  hideLikeCounts: boolean;
+  hideShareCounts: boolean;
+  crosspostToNotes: boolean;
+  crosspostToReels: boolean;
+  shareStoriesAuto: boolean;
+  shareLocationInStories: boolean;
+  allowLiveInvites: boolean;
+  showActivityInFriendsFeed: boolean;
+  archiveStoriesAutomatically: boolean;
+  archivePostsAutomatically: boolean;
+  allowMediaDownloads: boolean;
+  saveOriginalPhotos: boolean;
+  autoTranslate: boolean;
+  highQualityUploads: boolean;
+  cellularDataMode: 'saver' | 'standard' | 'high';
+  quietMode: boolean;
+  breakReminders: boolean;
+  tvTheaterMode: boolean;
+  tabletSplitLayout: boolean;
+  adPersonalization: boolean;
+  linkHistoryEnabled: boolean;
+  crossProfileSync: boolean;
+  notificationPrefs: NotificationPrefs;
+  accessibility: AccessibilitySettings;
+  connectedApps: ConnectedAppRecord[];
+  subscriptions: SubscriptionState;
   parentalControls: {
     restrictedMode: boolean;
     screenTimeLimitMinutes: number;
@@ -42,6 +118,9 @@ export interface UserRecord {
   followers: string[]; // user IDs
   following: string[]; // user IDs
   blockedUsers: string[]; // user IDs
+  closeFriends?: string[]; // user IDs
+  accountType?: AccountType;
+  orders?: OrderRecord[];
   savedVideoIds: string[];
   savedReelIds: string[];
   watchLaterIds: string[];
@@ -66,6 +145,7 @@ export interface PublicUser {
   followingCount: number;
   isFollowing?: boolean;
   isCreator: boolean;
+  accountType?: AccountType;
   monetizationEnabled: boolean;
   membershipPriceInr: number;
   premiumTier: 'free' | 'plus';
@@ -281,7 +361,7 @@ export interface AuditLogRecord {
   createdAt: string;
 }
 
-export interface VyroDatabase {
+export interface MuDatabase {
   schemaVersion: number;
   users: UserRecord[];
   sessions: SessionRecord[];
@@ -298,6 +378,7 @@ export interface VyroDatabase {
   notifications: NotificationRecord[];
   reports: ReportRecord[];
   memberships: MembershipRecord[];
+  supportTickets?: SupportTicketRecord[];
   auditLogs: AuditLogRecord[];
   settings: PlatformSettings;
 }
