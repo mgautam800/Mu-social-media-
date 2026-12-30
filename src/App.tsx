@@ -1,0 +1,876 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Home,
+  Clapperboard,
+  Plus,
+  MessageCircle,
+  User,
+  Radio,
+  ListVideo,
+  BarChart3,
+  Settings,
+  ShieldAlert,
+  Search,
+  Bell,
+  Sun,
+  Moon,
+  Play,
+  Heart,
+  X,
+} from 'lucide-react';
+import { apiRequest, getAuthToken, getWebSocketUrl, setAuthToken } from './lib/api';
+import { formatCount, formatDuration, t, timeAgo } from './lib/i18n';
+import type {
+  AppTab,
+  NotificationItem,
+  PostItem,
+  PublicUser,
+  ReelItem,
+  StoryItem,
+  UserSettings,
+  VideoItem,
+} from './lib/types';
+import { Avatar, VerifiedIcon, VyroImg } from './components/MediaElements';
+import { AuthModal } from './components/AuthModal';
+import { StoryViewer } from './components/StoryViewer';
+import { VideoPlayerModal } from './components/VideoPlayerModal';
+import { ReelsView } from './components/ReelsView';
+import { CreateStudioView } from './components/CreateStudioView';
+import { MessagesCallView } from './components/MessagesCallView';
+import { LiveStreamView } from './components/LiveStreamView';
+import { LibraryStudioView } from './components/LibraryStudioView';
+import { ProfileSettingsView } from './components/ProfileSettingsView';
+import { AdminConsoleView } from './components/AdminConsoleView';
+
+const DEFAULT_SETTINGS: UserSettings = {
+  theme: 'dark',
+  language: 'en',
+  isPrivate: false,
+  dataSaver: false,
+  autoplay: true,
+  notificationsEnabled: true,
+  allowStoryReplies: 'everyone',
+  parentalControls: {
+    restrictedMode: false,
+    screenTimeLimitMinutes: 120,
+    pinEnabled: false,
+  },
+};
+
+export default function App() {
+  const [tab, setTab] = useState<AppTab>('home');
+  const [currentUser, setCurrentUser] = useState<PublicUser | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+  const [showAuth, setShowAuth] = useState(false);
+  const [toast, setToast] = useState('');
+
+  // Feed data
+  const [users, setUsers] = useState<PublicUser[]>([]);
+  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [reels, setReels] = useState<ReelItem[]>([]);
+  const [stories, setStories] = useState<StoryItem[]>([]);
+  const [posts, setPosts] = useState<PostItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [showNotifs, setShowNotifs] = useState(false);
+
+  // Filters & Search
+  const [feedFilter, setFeedFilter] = useState<'all' | 'following' | 'trending'>('all');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<{
+    users: PublicUser[];
+    videos: VideoItem[];
+    reels: ReelItem[];
+  } | null>(null);
+
+  // Active Modals
+  const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
+  const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null);
+
+  // Real-time WebSocket state
+  const wsRef = useRef<WebSocket | null>(null);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [lastWsEvent, setLastWsEvent] = useState<{ type: string; [key: string]: unknown } | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? '' : prev));
+    }, 2800);
+  }, []);
+
+  // Sync Tailwind v4 class-based dark mode
+  useEffect(() => {
+    const isDark = settings.theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+  }, [settings.theme]);
+
+  const loadFeeds = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (categoryFilter !== 'All') qs.set('category', categoryFilter);
+      if (feedFilter !== 'all') qs.set('feed', feedFilter);
+      const [uRes, vRes, rRes, sRes, pRes] = await Promise.all([
+        apiRequest<PublicUser[]>('/api/users'),
+        apiRequest<VideoItem[]>(`/api/videos?${qs.toString()}`),
+        apiRequest<ReelItem[]>(`/api/reels?drafts=${currentUser ? 'true' : 'false'}`),
+        apiRequest<StoryItem[]>('/api/stories'),
+        apiRequest<PostItem[]>('/api/posts'),
+      ]);
+      setUsers(uRes);
+      setVideos(vRes);
+      setReels(rRes);
+      setStories(sRes);
+      setPosts(pRes);
+    } catch {
+      // handled gracefully
+    }
+  }, [categoryFilter, feedFilter, currentUser]);
+
+  const loadNotifications = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const list = await apiRequest<NotificationItem[]>('/api/notifications');
+      setNotifications(list);
+    } catch {
+      // ignore
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    loadFeeds();
+  }, [loadFeeds]);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications]);
+
+  // Connect real WebSocket server with auto-reconnect
+  useEffect(() => {
+    let closedByEffect = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closedByEffect) return;
+      const ws = new WebSocket(getWebSocketUrl());
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        const token = getAuthToken();
+        if (token) {
+          ws.send(JSON.stringify({ type: 'auth', token }));
+        }
+      };
+
+      ws.onmessage = (ev) => {
+        try {
+          const payload = JSON.parse(ev.data) as { type: string; [key: string]: unknown };
+          if (payload.type === 'ws:connected' || payload.type === 'presence:update' || payload.type === 'auth:ok') {
+            if (Array.isArray(payload.onlineUserIds)) {
+              setOnlineUserIds(new Set(payload.onlineUserIds as string[]));
+            }
+          }
+          if (payload.type === 'notification:new' && payload.notification) {
+            const notif = payload.notification as NotificationItem;
+            setNotifications((prev) => (prev.some((n) => n.id === notif.id) ? prev : [notif, ...prev]));
+          }
+          setLastWsEvent(payload);
+        } catch {
+          // ignore malformed frame
+        }
+      };
+
+      ws.onclose = () => {
+        if (!closedByEffect) {
+          reconnectTimer = window.setTimeout(connect, 2500);
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closedByEffect = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, []);
+
+  // Authenticate existing WebSocket whenever user signs in
+  useEffect(() => {
+    const token = getAuthToken();
+    if (token && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'auth', token }));
+    }
+  }, [currentUser]);
+
+  // Global search
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      apiRequest<{ users: PublicUser[]; videos: VideoItem[]; reels: ReelItem[] }>(
+        `/api/search?q=${encodeURIComponent(searchQuery.trim())}`
+      )
+        .then(setSearchResults)
+        .catch(() => {});
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const handleLogout = async () => {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setAuthToken(null);
+    setCurrentUser(null);
+    setNotifications([]);
+    setTab('home');
+    notify('Signed out');
+  };
+
+  const toggleFollowCreator = async (creatorId: string) => {
+    if (!currentUser) {
+      setShowAuth(true);
+      return;
+    }
+    await apiRequest(`/api/users/${creatorId}/follow`, { method: 'POST' });
+    loadFeeds();
+  };
+
+  const votePoll = async (postId: string, optionId: string) => {
+    if (!currentUser) {
+      setShowAuth(true);
+      return;
+    }
+    const res = await apiRequest<{ pollOptions: PostItem['pollOptions'] }>(`/api/posts/${postId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ optionId }),
+    });
+    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, pollOptions: res.pollOptions } : p)));
+  };
+
+  const likePost = async (postId: string) => {
+    if (!currentUser) {
+      setShowAuth(true);
+      return;
+    }
+    await apiRequest(`/api/posts/${postId}/like`, { method: 'POST' });
+    loadFeeds();
+  };
+
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const lang = settings.language;
+
+  const desktopNav: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'home', label: t(lang, 'home'), icon: Home },
+    { id: 'reels', label: t(lang, 'reels'), icon: Clapperboard },
+    { id: 'create', label: t(lang, 'create'), icon: Plus },
+    { id: 'messages', label: t(lang, 'messages'), icon: MessageCircle },
+    { id: 'live', label: t(lang, 'live'), icon: Radio },
+    { id: 'library', label: t(lang, 'library'), icon: ListVideo },
+    { id: 'studio', label: t(lang, 'studio'), icon: BarChart3 },
+    { id: 'profile', label: t(lang, 'profile'), icon: User },
+    { id: 'settings', label: t(lang, 'settings'), icon: Settings },
+    { id: 'admin', label: t(lang, 'admin'), icon: ShieldAlert },
+  ];
+
+  // Exactly 5 bottom navigation tabs on mobile as requested
+  const mobileBottomNav: { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'home', label: t(lang, 'home'), icon: Home },
+    { id: 'reels', label: t(lang, 'reels'), icon: Clapperboard },
+    { id: 'create', label: t(lang, 'create'), icon: Plus },
+    { id: 'messages', label: t(lang, 'messages'), icon: MessageCircle },
+    { id: 'profile', label: t(lang, 'profile'), icon: User },
+  ];
+
+  return (
+    <div
+      className={`min-h-screen transition-colors ${
+        settings.theme === 'dark'
+          ? 'bg-[#080712] text-[#F4F3FA] vyro-ambient-dark'
+          : 'bg-[#F6F5FA] text-[#11101B] vyro-ambient-light'
+      }`}
+    >
+      {/* Desktop Left Rail */}
+      <aside className="hidden lg:flex fixed inset-y-0 left-0 w-60 flex-col border-r border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-[#0B0919]/80 backdrop-blur-xl px-4 py-5 z-30">
+        <button
+          onClick={() => setTab('home')}
+          className="text-left px-2 mb-6 whitespace-nowrap shrink-0"
+        >
+          <span className="font-display text-2xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
+            VYRO
+          </span>
+        </button>
+
+        <nav className="flex-1 space-y-1">
+          {desktopNav.map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-gradient-to-r from-violet-600/20 via-fuchsia-600/10 to-cyan-500/10 text-violet-700 dark:text-white border border-violet-500/30'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white border border-transparent'
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] flex items-center justify-between px-2">
+          <button
+            onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
+            className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
+            aria-label="Toggle theme"
+          >
+            {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => setSettings((s) => ({ ...s, language: s.language === 'en' ? 'hi' : 'en' }))}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
+          >
+            {settings.language === 'en' ? 'हिन्दी' : 'EN'}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Shell */}
+      <div className="lg:pl-60 flex flex-col min-h-screen">
+        {/* Clean Top Bar (3 zones: brand/title, search, primary action) */}
+        <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#080712]/80 backdrop-blur-xl">
+          <button
+            onClick={() => setTab('home')}
+            className="lg:hidden font-display text-xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent whitespace-nowrap shrink-0"
+          >
+            VYRO
+          </button>
+
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t(lang, 'searchPlaceholder')}
+              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-transparent focus:border-violet-500/50 text-sm text-slate-900 dark:text-white placeholder:text-slate-500"
+            />
+            {searchResults && (
+              <div className="absolute left-0 right-0 top-11 rounded-2xl bg-white dark:bg-[#120F24] border border-slate-200 dark:border-white/10 shadow-2xl p-3 space-y-2 z-40 max-h-80 overflow-y-auto">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-medium text-slate-500">Search results</span>
+                  <button onClick={() => setSearchQuery('')} aria-label="Clear search">
+                    <X className="w-3.5 h-3.5 text-slate-400" />
+                  </button>
+                </div>
+                {searchResults.videos.map((v) => (
+                  <button
+                    key={v.id}
+                    onClick={() => { setActiveVideo(v); setSearchQuery(''); }}
+                    className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 text-sm text-slate-900 dark:text-white truncate"
+                  >
+                    {v.title}
+                  </button>
+                ))}
+                {searchResults.users.map((u) => (
+                  <button
+                    key={u.id}
+                    onClick={() => { setTab('profile'); setSearchQuery(''); }}
+                    className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 text-xs text-slate-600 dark:text-slate-300"
+                  >
+                    @{u.username} · {u.displayName}
+                  </button>
+                ))}
+                {searchResults.videos.length === 0 && searchResults.users.length === 0 && (
+                  <p className="text-xs text-slate-500 px-2 py-2">No matching items.</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => setShowNotifs(!showNotifs)}
+              className="relative w-10 h-10 rounded-xl flex items-center justify-center hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200"
+              aria-label="Notifications"
+            >
+              <Bell className="w-5 h-5" />
+              {unreadNotifs > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-pink-500" />
+              )}
+            </button>
+            {currentUser ? (
+              <button onClick={() => setTab('profile')} className="shrink-0" aria-label="Open profile">
+                <Avatar user={currentUser} size="xs" />
+              </button>
+            ) : (
+              <button
+                onClick={() => setShowAuth(true)}
+                className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                {t(lang, 'signIn')}
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Notifications Popover */}
+        {showNotifs && (
+          <div className="fixed right-4 top-16 z-40 w-80 max-w-[92vw] rounded-2xl bg-white dark:bg-[#120F24] border border-slate-200 dark:border-white/10 shadow-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-slate-900 dark:text-white">Notifications</span>
+              {currentUser && unreadNotifs > 0 && (
+                <button
+                  onClick={() => {
+                    apiRequest('/api/notifications/read', { method: 'POST' }).then(loadNotifications);
+                  }}
+                  className="text-xs text-violet-500"
+                >
+                  Mark read
+                </button>
+              )}
+            </div>
+            <div className="max-h-64 overflow-y-auto space-y-2 vyro-scrollbar">
+              {notifications.map((n) => (
+                <div key={n.id} className={`p-2.5 rounded-xl text-xs ${n.read ? 'opacity-65' : 'bg-violet-500/10'}`}>
+                  <p className="font-semibold text-slate-900 dark:text-white">{n.title}</p>
+                  <p className="text-slate-600 dark:text-slate-300 mt-0.5">{n.body}</p>
+                </div>
+              ))}
+              {notifications.length === 0 && (
+                <p className="text-xs text-slate-500 py-4 text-center">No notifications yet.</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Active View */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+          {tab === 'home' && (
+            <div className="space-y-8">
+              {/* Quick Sub-navigation row for mobile access to Live / Library / Studio / Admin */}
+              <div className="flex lg:hidden items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                {[
+                  { id: 'live' as const, label: t(lang, 'live') },
+                  { id: 'library' as const, label: t(lang, 'library') },
+                  { id: 'studio' as const, label: t(lang, 'studio') },
+                  { id: 'settings' as const, label: t(lang, 'settings') },
+                  { id: 'admin' as const, label: t(lang, 'admin') },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setTab(item.id)}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-white/80 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Stories Rail */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                    {t(lang, 'stories')}
+                  </h2>
+                  <button onClick={() => setTab('create')} className="text-xs font-medium text-violet-600 dark:text-cyan-400">
+                    {t(lang, 'addStory')}
+                  </button>
+                </div>
+                <div className="flex items-center gap-4 overflow-x-auto no-scrollbar py-1">
+                  <button onClick={() => setTab('create')} className="flex flex-col items-center gap-1.5 shrink-0">
+                    <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-violet-600 to-cyan-500 flex items-center justify-center text-white">
+                      <Plus className="w-6 h-6" />
+                    </div>
+                    <span className="text-xs text-slate-600 dark:text-slate-300 max-w-16 truncate">Your story</span>
+                  </button>
+                  {stories.map((s, idx) => (
+                    <button
+                      key={s.id}
+                      onClick={() => setStoryViewerIndex(idx)}
+                      className="flex flex-col items-center gap-1.5 shrink-0"
+                    >
+                      <Avatar user={s.author} size="lg" storyRing viewed={s.hasViewed} />
+                      <span className="text-xs text-slate-700 dark:text-slate-300 max-w-[70px] truncate">
+                        {s.author?.displayName.split(' ')[0] || 'Creator'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Feed & Category Filter Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-white/[0.05]">
+                  {(['all', 'following', 'trending'] as const).map((f) => (
+                    <button
+                      key={f}
+                      onClick={() => setFeedFilter(f)}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors whitespace-nowrap ${
+                        feedFilter === f
+                          ? 'bg-white dark:bg-violet-600 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {['All', 'Filmmaking', 'Music', 'Travel', 'Tech'].map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        categoryFilter === cat
+                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Recommended Videos */}
+              <section className="space-y-4">
+                <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                  {feedFilter === 'following' ? t(lang, 'followingFeed') : t(lang, 'recommendedVideos')}
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {videos.map((v) => (
+                    <article
+                      key={v.id}
+                      onClick={() => setActiveVideo(v)}
+                      className="group cursor-pointer rounded-3xl overflow-hidden bg-white/80 dark:bg-white/[0.045] border border-slate-200/90 dark:border-white/[0.08] hover:border-violet-500/40 transition-all"
+                    >
+                      <div className="relative aspect-video overflow-hidden bg-slate-900">
+                        <VyroImg
+                          src={v.thumbnailUrl}
+                          alt={v.title}
+                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          fallbackLabel={v.title}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                          <div className="w-12 h-12 rounded-full bg-white/25 backdrop-blur-md flex items-center justify-center text-white">
+                            <Play className="w-5 h-5 fill-white ml-0.5" />
+                          </div>
+                        </div>
+                        <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/75 text-white text-[11px] font-mono-num">
+                          {formatDuration(v.durationSec)}
+                        </span>
+                      </div>
+                      <div className="p-4 flex gap-3">
+                        <Avatar user={v.author} size="sm" />
+                        <div className="min-w-0 space-y-1">
+                          <h3 className="text-[15px] font-semibold leading-snug text-slate-900 dark:text-white line-clamp-2">
+                            {v.title}
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                            <span>{v.author?.displayName || 'Creator'}</span>
+                            {v.author?.isVerified && <VerifiedIcon />}
+                            <span>·</span>
+                            <span className="font-mono-num">{formatCount(v.views)} views</span>
+                            <span>·</span>
+                            <span>{timeAgo(v.createdAt)}</span>
+                          </p>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                  {videos.length === 0 && (
+                    <p className="text-sm text-slate-500 col-span-full">{t(lang, 'noContent')}</p>
+                  )}
+                </div>
+              </section>
+
+              {/* Recommended Reels Preview */}
+              <section className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                    {t(lang, 'recommendedReels')}
+                  </h2>
+                  <button onClick={() => setTab('reels')} className="text-xs font-medium text-violet-600 dark:text-cyan-400">
+                    Open Reels
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                  {reels.filter((r) => r.status === 'published').slice(0, 4).map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => setTab('reels')}
+                      className="group relative aspect-[9/14] rounded-2xl overflow-hidden bg-slate-900 text-left border border-white/10"
+                    >
+                      <VyroImg
+                        src={r.coverUrl}
+                        alt={r.caption}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent p-3 flex flex-col justify-end text-white">
+                        <p className="text-xs font-medium line-clamp-2">{r.caption}</p>
+                        <p className="text-[11px] text-white/75 font-mono-num mt-1">
+                          {formatCount(r.views)} views · {r.likes.length} likes
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Trending Creators + Community Posts Split */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <section className="lg:col-span-5 space-y-3">
+                  <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                    {t(lang, 'trendingCreators')}
+                  </h2>
+                  <div className="divide-y divide-slate-200 dark:divide-white/[0.08] rounded-3xl bg-white/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] px-4">
+                    {users.slice(0, 4).map((u) => (
+                      <div key={u.id} className="py-3.5 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Avatar user={{ ...u, isOnline: onlineUserIds.has(u.id) }} size="sm" showOnline />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1 truncate">
+                              {u.displayName} {u.isVerified && <VerifiedIcon />}
+                            </p>
+                            <p className="text-xs text-slate-500 font-mono-num">
+                              @{u.username} · {formatCount(u.followersCount)}
+                            </p>
+                          </div>
+                        </div>
+                        {u.id !== currentUser?.id && (
+                          <button
+                            onClick={() => toggleFollowCreator(u.id)}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition-colors ${
+                              u.isFollowing
+                                ? 'bg-slate-200 dark:bg-white/10 text-slate-800 dark:text-white'
+                                : 'bg-violet-600 text-white hover:bg-violet-500'
+                            }`}
+                          >
+                            {u.isFollowing ? t(lang, 'following') : t(lang, 'follow')}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="lg:col-span-7 space-y-3">
+                  <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+                    {t(lang, 'communityPosts')}
+                  </h2>
+                  <div className="space-y-4">
+                    {posts.map((p) => {
+                      const totalVotes = p.pollOptions.reduce((sum, o) => sum + o.votes.length, 0);
+                      return (
+                        <article
+                          key={p.id}
+                          className="rounded-3xl p-5 bg-white/80 dark:bg-white/[0.045] border border-slate-200 dark:border-white/[0.08] space-y-3"
+                        >
+                          <div className="flex items-center gap-3">
+                            <Avatar user={p.author} size="sm" />
+                            <div>
+                              <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1">
+                                {p.author?.displayName || 'Creator'} {p.author?.isVerified && <VerifiedIcon />}
+                              </p>
+                              <p className="text-xs text-slate-500">{timeAgo(p.createdAt)}</p>
+                            </div>
+                          </div>
+                          <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">{p.text}</p>
+                          {p.imageUrl && (
+                            <VyroImg src={p.imageUrl} alt="Community post" className="w-full max-h-72 object-cover rounded-2xl" />
+                          )}
+                          {p.pollOptions.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              {p.pollOptions.map((opt) => {
+                                const pct = totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    onClick={() => votePoll(p.id, opt.id)}
+                                    className="relative w-full text-left px-3.5 py-2.5 rounded-xl overflow-hidden bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-900 dark:text-white flex items-center justify-between"
+                                  >
+                                    <span
+                                      className="absolute inset-y-0 left-0 bg-violet-500/20 transition-all"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                    <span className="relative z-10">{opt.label}</span>
+                                    <span className="relative z-10 font-mono-num text-slate-500 dark:text-slate-300">{pct}%</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="pt-1 flex items-center gap-4 text-xs text-slate-500">
+                            <button onClick={() => likePost(p.id)} className="flex items-center gap-1 hover:text-pink-500">
+                              <Heart className={`w-4 h-4 ${p.isLiked ? 'fill-pink-500 text-pink-500' : ''}`} />
+                              <span className="font-mono-num">{p.likes.length}</span>
+                            </button>
+                            <span>{p.comments.length} comments</span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {tab === 'reels' && (
+            <ReelsView
+              reels={reels}
+              currentUser={currentUser}
+              onNeedAuth={() => setShowAuth(true)}
+              onRefresh={loadFeeds}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === 'create' && (
+            <CreateStudioView
+              currentUser={currentUser}
+              onNeedAuth={() => setShowAuth(true)}
+              onCreated={(nextTab) => {
+                loadFeeds();
+                setTab(nextTab);
+              }}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === 'messages' && (
+            <MessagesCallView
+              currentUser={currentUser}
+              users={users}
+              onlineUserIds={onlineUserIds}
+              wsRef={wsRef}
+              lastWsEvent={lastWsEvent}
+              onNeedAuth={() => setShowAuth(true)}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === 'live' && (
+            <LiveStreamView
+              currentUser={currentUser}
+              wsRef={wsRef}
+              lastWsEvent={lastWsEvent}
+              onNeedAuth={() => setShowAuth(true)}
+              onNotify={notify}
+            />
+          )}
+
+          {(tab === 'library' || tab === 'studio') && (
+            <LibraryStudioView
+              mode={tab}
+              currentUser={currentUser}
+              onNeedAuth={() => setShowAuth(true)}
+              onOpenVideo={setActiveVideo}
+              onNotify={notify}
+            />
+          )}
+
+          {(tab === 'profile' || tab === 'settings') && (
+            <ProfileSettingsView
+              mode={tab}
+              currentUser={currentUser}
+              settings={settings}
+              emailVerified={emailVerified}
+              onNeedAuth={() => setShowAuth(true)}
+              onSettingsChange={setSettings}
+              onProfileUpdated={setCurrentUser}
+              onLogout={handleLogout}
+              onNotify={notify}
+            />
+          )}
+
+          {tab === 'admin' && <AdminConsoleView onNotify={notify} />}
+        </main>
+      </div>
+
+      {/* Fixed 5-Tab Mobile Bottom Navigation */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 px-2 grid grid-cols-5 items-center border-t border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0B0919]/92 backdrop-blur-xl">
+        {mobileBottomNav.map(({ id, label, icon: Icon }) => {
+          const active = tab === id;
+          const isCreate = id === 'create';
+          return (
+            <button
+              key={id}
+              onClick={() => setTab(id)}
+              className="flex flex-col items-center justify-center min-h-[44px] gap-0.5"
+              aria-label={label}
+            >
+              {isCreate ? (
+                <span className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-600 via-pink-500 to-cyan-500 text-white flex items-center justify-center shadow-lg">
+                  <Icon className="w-5 h-5" />
+                </span>
+              ) : (
+                <>
+                  <Icon className={`w-5 h-5 ${active ? 'text-violet-600 dark:text-cyan-400' : 'text-slate-500 dark:text-slate-400'}`} />
+                  <span className={`text-[10px] font-medium ${active ? 'text-violet-600 dark:text-cyan-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                    {label}
+                  </span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Modals */}
+      {showAuth && (
+        <AuthModal
+          onClose={() => setShowAuth(false)}
+          onSuccess={(payload) => {
+            setCurrentUser(payload.user);
+            setSettings(payload.settings);
+            setEmailVerified(payload.emailVerified);
+            setShowAuth(false);
+            notify(`Welcome, ${payload.user.displayName}`);
+            loadFeeds();
+            loadNotifications();
+          }}
+        />
+      )}
+
+      {activeVideo && (
+        <VideoPlayerModal
+          video={activeVideo}
+          currentUser={currentUser}
+          onClose={() => setActiveVideo(null)}
+          onNeedAuth={() => setShowAuth(true)}
+          onRefresh={loadFeeds}
+          onNotify={notify}
+        />
+      )}
+
+      {storyViewerIndex !== null && stories.length > 0 && (
+        <StoryViewer
+          stories={stories}
+          initialIndex={storyViewerIndex}
+          currentUser={currentUser}
+          onClose={() => setStoryViewerIndex(null)}
+          onNeedAuth={() => setShowAuth(true)}
+          onUpdated={loadFeeds}
+        />
+      )}
+
+      {/* Subtle Toast */}
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-2xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

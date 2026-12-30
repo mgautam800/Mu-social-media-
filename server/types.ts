@@ -1,0 +1,297 @@
+export type UserRole = 'user' | 'admin';
+
+export type LanguageCode = 'en' | 'hi';
+
+export interface UserSettings {
+  theme: 'dark' | 'light';
+  language: LanguageCode;
+  isPrivate: boolean;
+  dataSaver: boolean;
+  autoplay: boolean;
+  notificationsEnabled: boolean;
+  allowStoryReplies: 'everyone' | 'followers' | 'off';
+  parentalControls: {
+    restrictedMode: boolean;
+    screenTimeLimitMinutes: number;
+    pinEnabled: boolean;
+    pinHash: string | null;
+  };
+}
+
+export interface UserRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  passwordHash: string | null; // null for read-only showcase creator profiles
+  role: UserRole;
+  bio: string;
+  avatarUrl: string;
+  accentColor: string;
+  isVerified: boolean;
+  emailVerified: boolean;
+  emailVerifyToken: string | null;
+  passwordResetToken: string | null;
+  passwordResetExpiresAt: number | null;
+  suspended: boolean;
+  createdAt: string;
+  followers: string[]; // user IDs
+  following: string[]; // user IDs
+  blockedUsers: string[]; // user IDs
+  savedVideoIds: string[];
+  savedReelIds: string[];
+  watchLaterIds: string[];
+  watchHistory: { videoId: string; watchedAt: string; progressSec: number }[];
+  settings: UserSettings;
+  isCreator: boolean;
+  monetizationEnabled: boolean;
+  membershipPriceInr: number;
+  premiumTier: 'free' | 'plus';
+}
+
+export interface PublicUser {
+  id: string;
+  username: string;
+  displayName: string;
+  bio: string;
+  avatarUrl: string;
+  accentColor: string;
+  isVerified: boolean;
+  role: UserRole;
+  followersCount: number;
+  followingCount: number;
+  isFollowing?: boolean;
+  isCreator: boolean;
+  monetizationEnabled: boolean;
+  membershipPriceInr: number;
+  premiumTier: 'free' | 'plus';
+  suspended: boolean;
+  createdAt: string;
+}
+
+export interface SessionRecord {
+  token: string;
+  userId: string;
+  isAdminSession: boolean;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface CommentRecord {
+  id: string;
+  authorId: string;
+  text: string;
+  parentId: string | null;
+  likes: string[];
+  createdAt: string;
+}
+
+export interface VideoRecord {
+  id: string;
+  authorId: string;
+  title: string;
+  description: string;
+  category: string;
+  thumbnailUrl: string;
+  mediaUrl: string | null; // null uses animated poster fallback or real uploaded mp4
+  durationSec: number;
+  qualities: string[];
+  subtitles: { lang: string; label: string; cues: { timeSec: number; text: string }[] }[];
+  views: number;
+  likes: string[];
+  comments: CommentRecord[];
+  copyrightStatus: 'clear' | 'under_review' | 'attributed';
+  monetized: boolean;
+  createdAt: string;
+}
+
+export interface ReelRecord {
+  id: string;
+  authorId: string;
+  caption: string;
+  hashtags: string[];
+  audioTitle: string;
+  coverUrl: string;
+  mediaUrl: string | null;
+  trimStartSec: number;
+  trimEndSec: number;
+  status: 'published' | 'draft';
+  likes: string[];
+  saves: string[];
+  views: number;
+  comments: CommentRecord[];
+  createdAt: string;
+}
+
+export interface StoryRecord {
+  id: string;
+  authorId: string;
+  type: 'photo' | 'video' | 'text';
+  caption: string;
+  mediaUrl: string | null;
+  textBackground: string;
+  emojiOverlay: string;
+  privacy: 'everyone' | 'followers' | 'close_friends';
+  viewers: string[];
+  reactions: { userId: string; emoji: string; createdAt: string }[];
+  replies: { id: string; userId: string; text: string; createdAt: string }[];
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface HighlightRecord {
+  id: string;
+  authorId: string;
+  title: string;
+  coverColor: string;
+  storyIds: string[];
+  createdAt: string;
+}
+
+export interface PostRecord {
+  id: string;
+  authorId: string;
+  text: string;
+  imageUrl: string | null;
+  pollOptions: { id: string; label: string; votes: string[] }[];
+  likes: string[];
+  comments: CommentRecord[];
+  createdAt: string;
+}
+
+export interface PlaylistRecord {
+  id: string;
+  ownerId: string;
+  title: string;
+  description: string;
+  isPrivate: boolean;
+  videoIds: string[];
+  createdAt: string;
+}
+
+export interface ClipRecord {
+  id: string;
+  videoId: string;
+  authorId: string;
+  title: string;
+  startSec: number;
+  endSec: number;
+  createdAt: string;
+}
+
+export interface MessageRecord {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  type: 'text' | 'photo' | 'video' | 'voice' | 'system';
+  text: string;
+  mediaUrl: string | null;
+  replyToId: string | null;
+  forwardedFrom: string | null;
+  reactions: { userId: string; emoji: string }[];
+  readBy: string[];
+  editedAt: string | null;
+  deleted: boolean;
+  createdAt: string;
+}
+
+export interface ConversationRecord {
+  id: string;
+  isGroup: boolean;
+  name: string;
+  participantIds: string[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LiveStreamRecord {
+  id: string;
+  hostId: string;
+  title: string;
+  category: string;
+  coverUrl: string;
+  status: 'live' | 'ended';
+  viewerIds: string[];
+  peakViewers: number;
+  likesCount: number;
+  comments: { id: string; userId: string; displayName: string; text: string; createdAt: string }[];
+  streamProtocol: 'WebRTC / HLS-Ready';
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface NotificationRecord {
+  id: string;
+  userId: string;
+  actorId: string | null;
+  type: 'like' | 'comment' | 'follow' | 'message' | 'live' | 'story' | 'membership' | 'system';
+  title: string;
+  body: string;
+  targetType?: string;
+  targetId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface ReportRecord {
+  id: string;
+  reporterId: string;
+  targetType: 'video' | 'reel' | 'story' | 'post' | 'live' | 'user' | 'comment';
+  targetId: string;
+  reason: string;
+  details: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  resolvedBy: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface MembershipRecord {
+  id: string;
+  memberId: string;
+  creatorId: string;
+  tier: 'supporter' | 'insider';
+  priceInr: number;
+  status: 'active' | 'cancelled';
+  createdAt: string;
+}
+
+export interface PlatformSettings {
+  platformName: string;
+  allowRegistrations: boolean;
+  maxUploadMb: number;
+  maintenanceMode: boolean;
+  defaultLanguage: LanguageCode;
+  indianPrivacyNoticeEnabled: boolean;
+  adminClaimedHash: string | null;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorId: string;
+  action: string;
+  detail: string;
+  createdAt: string;
+}
+
+export interface VyroDatabase {
+  schemaVersion: number;
+  users: UserRecord[];
+  sessions: SessionRecord[];
+  videos: VideoRecord[];
+  reels: ReelRecord[];
+  stories: StoryRecord[];
+  highlights: HighlightRecord[];
+  posts: PostRecord[];
+  playlists: PlaylistRecord[];
+  clips: ClipRecord[];
+  conversations: ConversationRecord[];
+  messages: MessageRecord[];
+  liveStreams: LiveStreamRecord[];
+  notifications: NotificationRecord[];
+  reports: ReportRecord[];
+  memberships: MembershipRecord[];
+  auditLogs: AuditLogRecord[];
+  settings: PlatformSettings;
+}

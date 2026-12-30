@@ -1,0 +1,6 @@
+{
+  "name": "VYRO",
+  "description": "CREATE. CONNECT. EXPLORE. LIVE. Full-stack social media platform combining videos, reels, stories, community posts, real-time chat, WebRTC calls, live streaming, creator studio, and admin moderation.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
