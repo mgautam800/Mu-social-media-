@@ -9,7 +9,6 @@ import {
   ListVideo,
   BarChart3,
   Settings,
-  ShieldAlert,
   Search,
   Bell,
   Sun,
@@ -17,8 +16,10 @@ import {
   Play,
   Heart,
   X,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
-import { apiRequest, getAuthToken, getWebSocketUrl, setAuthToken } from './lib/api';
+import { apiRequest, getAdminToken, getAuthToken, getWebSocketUrl, setAdminToken, setAuthToken } from './lib/api';
 import { formatCount, formatDuration, t, timeAgo } from './lib/i18n';
 import type {
   AppTab,
@@ -41,6 +42,7 @@ import { LiveStreamView } from './components/LiveStreamView';
 import { LibraryStudioView } from './components/LibraryStudioView';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
 import { AdminConsoleView } from './components/AdminConsoleView';
+import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 
 const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
@@ -63,6 +65,7 @@ export default function App() {
   const [emailVerified, setEmailVerified] = useState(false);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [showAuth, setShowAuth] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const [toast, setToast] = useState('');
 
   // Feed data
@@ -226,7 +229,15 @@ export default function App() {
     } catch {
       // ignore
     }
+    try {
+      if (getAdminToken()) {
+        await apiRequest('/api/admin/logout', { method: 'POST' }, true);
+      }
+    } catch {
+      // ignore
+    }
     setAuthToken(null);
+    setAdminToken(null);
     setCurrentUser(null);
     setNotifications([]);
     setTab('home');
@@ -276,7 +287,6 @@ export default function App() {
     { id: 'studio', label: t(lang, 'studio'), icon: BarChart3 },
     { id: 'profile', label: t(lang, 'profile'), icon: User },
     { id: 'settings', label: t(lang, 'settings'), icon: Settings },
-    { id: 'admin', label: t(lang, 'admin'), icon: ShieldAlert },
   ];
 
   // Exactly 5 bottom navigation tabs on mobile as requested
@@ -303,7 +313,10 @@ export default function App() {
           className="text-left px-2 mb-6 whitespace-nowrap shrink-0"
         >
           <span className="font-display text-2xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-            VYRO
+            M&amp;U
+          </span>
+          <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
+            Me and You
           </span>
         </button>
 
@@ -327,19 +340,42 @@ export default function App() {
           })}
         </nav>
 
-        <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] flex items-center justify-between px-2">
+        <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] space-y-2.5 px-2">
+          {currentUser ? (
+            <button
+              onClick={handleLogout}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-semibold transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
+          ) : (
+            <button
+              onClick={() => setShowAuth(true)}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-600 text-white text-xs font-semibold transition-opacity hover:opacity-95"
+            >
+              <LogIn className="w-3.5 h-3.5" /> {t(lang, 'signIn')}
+            </button>
+          )}
+          <div className="flex items-center justify-between">
+            <button
+              onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
+              className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
+              aria-label="Toggle theme"
+            >
+              {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={() => setSettings((s) => ({ ...s, language: s.language === 'en' ? 'hi' : 'en' }))}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
+            >
+              {settings.language === 'en' ? 'हिन्दी' : 'EN'}
+            </button>
+          </div>
           <button
-            onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
-            className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
-            aria-label="Toggle theme"
+            onClick={() => setShowPrivacy(true)}
+            className="w-full text-left text-[11px] text-slate-500 dark:text-slate-400 hover:text-violet-500 transition-colors"
           >
-            {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <button
-            onClick={() => setSettings((s) => ({ ...s, language: s.language === 'en' ? 'hi' : 'en' }))}
-            className="px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
-          >
-            {settings.language === 'en' ? 'हिन्दी' : 'EN'}
+            {settings.language === 'hi' ? 'गोपनीयता नीति (Privacy)' : 'Privacy Policy'}
           </button>
         </div>
       </aside>
@@ -352,7 +388,7 @@ export default function App() {
             onClick={() => setTab('home')}
             className="lg:hidden font-display text-xl font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent whitespace-nowrap shrink-0"
           >
-            VYRO
+            M&amp;U
           </button>
 
           <div className="relative flex-1 max-w-md">
@@ -408,9 +444,19 @@ export default function App() {
               )}
             </button>
             {currentUser ? (
-              <button onClick={() => setTab('profile')} className="shrink-0" aria-label="Open profile">
-                <Avatar user={currentUser} size="xs" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button onClick={() => setTab('profile')} className="shrink-0" aria-label="Open profile">
+                  <Avatar user={currentUser} size="xs" />
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-rose-500/15 text-slate-600 dark:text-slate-300 hover:text-rose-500 transition-colors"
+                  aria-label="Sign out"
+                  title="Sign out"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
             ) : (
               <button
                 onClick={() => setShowAuth(true)}
@@ -463,7 +509,6 @@ export default function App() {
                   { id: 'library' as const, label: t(lang, 'library') },
                   { id: 'studio' as const, label: t(lang, 'studio') },
                   { id: 'settings' as const, label: t(lang, 'settings') },
-                  { id: 'admin' as const, label: t(lang, 'admin') },
                 ].map((item) => (
                   <button
                     key={item.id}
@@ -552,7 +597,7 @@ export default function App() {
                     <article
                       key={v.id}
                       onClick={() => setActiveVideo(v)}
-                      className="group cursor-pointer rounded-3xl overflow-hidden bg-white/80 dark:bg-white/[0.045] border border-slate-200/90 dark:border-white/[0.08] hover:border-violet-500/40 transition-all"
+                      className="group cursor-pointer rounded-3xl overflow-hidden vyro-glass vyro-glass-hover"
                     >
                       <div className="relative aspect-video overflow-hidden bg-slate-900">
                         <VyroImg
@@ -633,7 +678,7 @@ export default function App() {
                   <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
                     {t(lang, 'trendingCreators')}
                   </h2>
-                  <div className="divide-y divide-slate-200 dark:divide-white/[0.08] rounded-3xl bg-white/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] px-4">
+                  <div className="divide-y divide-slate-200/70 dark:divide-white/[0.08] rounded-3xl vyro-glass px-4">
                     {users.slice(0, 4).map((u) => (
                       <div key={u.id} className="py-3.5 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
@@ -674,7 +719,7 @@ export default function App() {
                       return (
                         <article
                           key={p.id}
-                          className="rounded-3xl p-5 bg-white/80 dark:bg-white/[0.045] border border-slate-200 dark:border-white/[0.08] space-y-3"
+                          className="rounded-3xl p-5 vyro-glass space-y-3"
                         >
                           <div className="flex items-center gap-3">
                             <Avatar user={p.author} size="sm" />
@@ -786,15 +831,26 @@ export default function App() {
               currentUser={currentUser}
               settings={settings}
               emailVerified={emailVerified}
+              videos={videos}
+              reels={reels}
               onNeedAuth={() => setShowAuth(true)}
               onSettingsChange={setSettings}
               onProfileUpdated={setCurrentUser}
               onLogout={handleLogout}
               onNotify={notify}
+              onNavigate={setTab}
+              onOpenVideo={setActiveVideo}
+              onRefresh={loadFeeds}
+              onOpenPrivacy={() => setShowPrivacy(true)}
             />
           )}
 
-          {tab === 'admin' && <AdminConsoleView onNotify={notify} />}
+          {tab === 'admin' && (
+            <AdminConsoleView
+              onNotify={notify}
+              onBackToSettings={() => setTab('settings')}
+            />
+          )}
         </main>
       </div>
 
@@ -831,6 +887,7 @@ export default function App() {
       {showAuth && (
         <AuthModal
           onClose={() => setShowAuth(false)}
+          onOpenPrivacy={() => setShowPrivacy(true)}
           onSuccess={(payload) => {
             setCurrentUser(payload.user);
             setSettings(payload.settings);
@@ -862,6 +919,14 @@ export default function App() {
           onClose={() => setStoryViewerIndex(null)}
           onNeedAuth={() => setShowAuth(true)}
           onUpdated={loadFeeds}
+        />
+      )}
+
+      {showPrivacy && (
+        <PrivacyPolicyModal
+          language={settings.language}
+          onToggleLanguage={() => setSettings((s) => ({ ...s, language: s.language === 'en' ? 'hi' : 'en' }))}
+          onClose={() => setShowPrivacy(false)}
         />
       )}
 

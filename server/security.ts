@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import { readDb, writeDb } from './db.ts';
@@ -32,13 +33,102 @@ export function verifyPassword(password: string, storedHash: string | null): boo
   return crypto.timingSafeEqual(keyBuf, derived);
 }
 
+export function safeEqualStrings(aStr: string, bStr: string): boolean {
+  if (!aStr || !bStr) return false;
+  const a = Buffer.from(aStr);
+  const b = Buffer.from(bStr);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function verifyEnvAdminPassword(candidate: string): boolean {
   const envPass = process.env.VYRO_ADMIN_PASSWORD;
   if (!envPass || !envPass.trim() || !candidate) return false;
-  const a = Buffer.from(candidate);
-  const b = Buffer.from(envPass);
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  return safeEqualStrings(candidate, envPass);
+}
+
+export function isValidAdminPin(pin: string): boolean {
+  return /^\d{4,8}$/.test(pin);
+}
+
+export function normalizeMobile(input: string): string {
+  const digits = input.replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) return '';
+  return digits.slice(-10);
+}
+
+export function maskMobile(mobile: string | null | undefined): string {
+  if (!mobile) return '';
+  const digits = mobile.replace(/\D/g, '');
+  if (digits.length < 4) return '••••';
+  return `${'•'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+export function verifyEnvAdminPin(candidate: string): boolean {
+  const envPin = process.env.MU_ADMIN_PIN?.trim();
+  if (!envPin || !candidate) return false;
+  return safeEqualStrings(candidate.trim(), envPin);
+}
+
+export function generateSixDigitOtp(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function isSafeWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host === '169.254.169.254' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function dispatchSmsOtp(
+  mobile: string,
+  otpCode: string,
+  purpose: 'login' | 'admin' = 'login'
+): Promise<'sms_webhook' | 'preview'> {
+  const webhookUrl = process.env['MU_SMS_WEBHOOK_URL']?.trim();
+  if (!webhookUrl || !isSafeWebhookUrl(webhookUrl)) {
+    return 'preview';
+  }
+  const message =
+    purpose === 'admin'
+      ? `Your M&U (Me and You) Admin Console OTP is ${otpCode}. Valid for 5 minutes. Do not share this code.`
+      : `Your M&U (Me and You) verification OTP is ${otpCode}. Valid for 5 minutes. Do not share this code.`;
+  try {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: mobile, message, purpose }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return 'sms_webhook';
+    return 'preview';
+  } catch {
+    return 'preview';
+  }
+}
+
+export async function dispatchAdminSmsOtp(
+  mobile: string,
+  otpCode: string
+): Promise<'sms_webhook' | 'preview'> {
+  return dispatchSmsOtp(mobile, otpCode, 'admin');
 }
 
 export function generateToken(bytes = 32): string {
@@ -184,6 +274,18 @@ export function createSession(userId: string, isAdminSession = false): string {
   return token;
 }
 
+export function revokeSession(token: string | null): boolean {
+  if (!token) return false;
+  const db = readDb();
+  const before = db.sessions.length;
+  db.sessions = db.sessions.filter((s) => s.token !== token);
+  if (db.sessions.length !== before) {
+    writeDb(db);
+    return true;
+  }
+  return false;
+}
+
 // In-memory sliding-window rate limiter (replace with Redis adapter in production)
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
@@ -221,3 +323,94 @@ export function logAudit(actorId: string, action: string, detail: string) {
   }
   writeDb(db);
 }
+
+// Brute-force login protection (5 failed attempts -> 10 minute cooldown)
+const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_MS = 10 * 60 * 1000;
+
+export function checkLoginLockout(key: string): number {
+  const entry = loginAttempts.get(key);
+  if (!entry) return 0;
+  const now = Date.now();
+  if (entry.lockedUntil > now) {
+    return Math.ceil((entry.lockedUntil - now) / 1000);
+  }
+  if (entry.lockedUntil && entry.lockedUntil <= now) {
+    loginAttempts.delete(key);
+  }
+  return 0;
+}
+
+export function recordLoginFailure(key: string): { locked: boolean; retrySec: number; remaining: number } {
+  const now = Date.now();
+  const prev = loginAttempts.get(key);
+  const count = (prev && prev.lockedUntil <= now ? prev.count : prev ? prev.count : 0) + 1;
+  if (count >= MAX_LOGIN_FAILURES) {
+    const lockedUntil = now + LOGIN_LOCK_MS;
+    loginAttempts.set(key, { count, lockedUntil });
+    return { locked: true, retrySec: Math.ceil(LOGIN_LOCK_MS / 1000), remaining: 0 };
+  }
+  loginAttempts.set(key, { count, lockedUntil: 0 });
+  return { locked: false, retrySec: 0, remaining: MAX_LOGIN_FAILURES - count };
+}
+
+export function clearLoginFailures(key: string) {
+  loginAttempts.delete(key);
+}
+
+export function isStrongPassword(password: string): { ok: boolean; reason?: string } {
+  if (password.length < 8) {
+    return { ok: false, reason: 'Password must be at least 8 characters long.' };
+  }
+  const hasLetter = /[a-zA-Z]/.test(password);
+  const hasNumberOrSymbol = /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password);
+  if (!hasLetter || !hasNumberOrSymbol) {
+    return { ok: false, reason: 'Include both letters and at least one number or symbol.' };
+  }
+  return { ok: true };
+}
+
+/**
+ * Verifies real binary magic bytes on uploaded files so spoofed/renamed files are rejected.
+ */
+export function verifyUploadedFileSignature(filePath: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    if (bytesRead < 4) return false;
+
+    const hex = buf.subarray(0, bytesRead).toString('hex');
+    const ascii = buf.subarray(0, bytesRead).toString('ascii');
+
+    // JPEG: FF D8 FF
+    if (hex.startsWith('ffd8ff')) return true;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (hex.startsWith('89504e470d0a1a0a')) return true;
+    // GIF: GIF87a / GIF89a
+    if (ascii.startsWith('GIF87a') || ascii.startsWith('GIF89a')) return true;
+    // WebP: RIFF....WEBP
+    if (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP') return true;
+    // WAV: RIFF....WAVE
+    if (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WAVE') return true;
+    // MP4 / MOV / M4A: ....ftyp or ....moov
+    if (ascii.slice(4, 8) === 'ftyp' || ascii.slice(4, 8) === 'moov') return true;
+    // WebM / MKV: 1A 45 DF A3
+    if (hex.startsWith('1a45dfa3')) return true;
+    // OGG: OggS
+    if (ascii.startsWith('OggS')) return true;
+    // MP3: ID3 tag or frame sync FF FB / FF F3 / FF F2
+    if (ascii.startsWith('ID3') || hex.startsWith('fffb') || hex.startsWith('fff3') || hex.startsWith('fff2')) return true;
+
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+

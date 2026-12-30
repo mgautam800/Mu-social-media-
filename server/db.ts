@@ -312,7 +312,7 @@ function createSeedDatabase(): VyroDatabase {
         id: 'reel_twilight_move',
         authorId: 'usr_zoya',
         caption: 'Blue hour choreography outside the glass atrium. One take, zero cuts.',
-        hashtags: ['#dance', '#bluehour', '#vyroreels'],
+        hashtags: ['#dance', '#bluehour', '#meandyou'],
         audioTitle: 'Meera Kapoor — Midnight Drift',
         coverUrl: imgDance,
         mediaUrl: null,
@@ -453,7 +453,7 @@ function createSeedDatabase(): VyroDatabase {
       {
         id: 'post_poll_1',
         authorId: 'usr_aarav',
-        text: 'Which tutorial should I upload next on VYRO?',
+        text: 'Which tutorial should I upload next on M&U?',
         imageUrl: null,
         pollOptions: [
           { id: 'opt_1', label: 'Night color grading workflow', votes: ['usr_meera', 'usr_zoya'] },
@@ -488,7 +488,7 @@ function createSeedDatabase(): VyroDatabase {
       {
         id: 'pl_featured',
         ownerId: 'usr_aarav',
-        title: 'VYRO Creator Essentials',
+        title: 'M&U Creator Essentials',
         description: 'Filmmaking, sound design, and aerial cinematography picks.',
         isPrivate: false,
         videoIds: ['vid_glass_city', 'vid_analog_loft', 'vid_himalaya_ridge'],
@@ -510,7 +510,7 @@ function createSeedDatabase(): VyroDatabase {
       {
         id: 'conv_creators',
         isGroup: true,
-        name: 'VYRO Creators Lounge',
+        name: 'M&U Creators Lounge',
         participantIds: ['usr_aarav', 'usr_meera', 'usr_kabir', 'usr_zoya'],
         createdBy: 'usr_aarav',
         createdAt: hoursAgo(120),
@@ -523,7 +523,7 @@ function createSeedDatabase(): VyroDatabase {
         conversationId: 'conv_creators',
         senderId: 'usr_meera',
         type: 'text',
-        text: 'Welcome to the VYRO creators lounge! Drop your next reel ideas here.',
+        text: 'Welcome to the M&U creators lounge! Drop your next reel ideas here.',
         mediaUrl: null,
         replyToId: null,
         forwardedFrom: null,
@@ -579,13 +579,15 @@ function createSeedDatabase(): VyroDatabase {
     memberships: [],
     auditLogs: [],
     settings: {
-      platformName: 'VYRO',
+      platformName: 'M&U',
       allowRegistrations: true,
       maxUploadMb: 200,
       maintenanceMode: false,
       defaultLanguage: 'en',
       indianPrivacyNoticeEnabled: true,
       adminClaimedHash: null,
+      adminPinHash: null,
+      adminMobile: null,
     },
   };
 }
@@ -600,6 +602,8 @@ export function readDb(): VyroDatabase {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       const parsed = JSON.parse(raw) as VyroDatabase;
       if (parsed && Array.isArray(parsed.users) && parsed.settings) {
+        if (parsed.settings.adminPinHash === undefined) parsed.settings.adminPinHash = null;
+        if (parsed.settings.adminMobile === undefined) parsed.settings.adminMobile = null;
         cachedDb = parsed;
         return cachedDb;
       }

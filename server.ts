@@ -7,6 +7,8 @@ import 'dotenv/config';
 import { createServer as createViteServer } from 'vite';
 import { ensureStorageDirs, readDb } from './server/db.ts';
 import { createApiRouter } from './server/routes.ts';
+import { mountAuthProviders } from './server/authProviders.ts';
+import { isAllowedOrigin } from './server/oauthHelpers.ts';
 import { attachWebSocketServer } from './server/ws.ts';
 
 async function bootstrap() {
@@ -16,21 +18,39 @@ async function bootstrap() {
   const app = express();
   const port = Number(process.env.PORT || 3000);
 
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Restrict CORS to same-origin / explicit host reflection (no wildcard credentials)
+  // Hardened HTTP security headers (iframe-compatible for preview hosting)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader(
+      'Content-Security-Policy',
+      "object-src 'none'; base-uri 'self';"
+    );
+    next();
+  });
+
+  // Restrict CORS to APP_URL origin only (no wildcard or arbitrary origin reflection)
   app.use(
     cors({
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        callback(null, origin);
+        if (isAllowedOrigin(origin)) return callback(null, origin);
+        return callback(null, false);
       },
-      credentials: false,
+      credentials: true,
     })
   );
 
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+
+  // Mount Google OAuth, Apple Sign-In, and Mobile OTP auth routes (includes /auth/callback/*)
+  mountAuthProviders(app);
 
   // Mount REST API
   app.use('/api', createApiRouter());

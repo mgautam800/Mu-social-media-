@@ -391,7 +391,7 @@
       "hashtags": [
         "#dance",
         "#bluehour",
-        "#vyroreels"
+        "#meandyou"
       ],
       "audioTitle": "Meera Kapoor — Midnight Drift",
       "coverUrl": "/src/assets/images/reel_street_dance_1798618022380.jpg",
@@ -572,7 +572,7 @@
     {
       "id": "post_poll_1",
       "authorId": "usr_aarav",
-      "text": "Which tutorial should I upload next on VYRO?",
+      "text": "Which tutorial should I upload next on M&U?",
       "imageUrl": null,
       "pollOptions": [
         {
@@ -630,7 +630,7 @@
     {
       "id": "pl_featured",
       "ownerId": "usr_aarav",
-      "title": "VYRO Creator Essentials",
+      "title": "M&U Creator Essentials",
       "description": "Filmmaking, sound design, and aerial cinematography picks.",
       "isPrivate": false,
       "videoIds": [
@@ -656,13 +656,15 @@
     {
       "id": "conv_creators",
       "isGroup": true,
-      "name": "VYRO Creators Lounge",
+      "name": "M&U Creators Lounge",
       "participantIds": [
         "usr_aarav",
         "usr_meera",
         "usr_kabir",
         "usr_zoya",
-        "usr_c8bd530a43e2"
+        "usr_c8bd530a43e2",
+        "usr_ef5337da8ca5",
+        "usr_6940a0407989"
       ],
       "createdBy": "usr_aarav",
       "createdAt": "2026-12-25T08:12:34.267Z",
@@ -675,7 +677,7 @@
       "conversationId": "conv_creators",
       "senderId": "usr_meera",
       "type": "text",
-      "text": "Welcome to the VYRO creators lounge! Drop your next reel ideas here.",
+      "text": "Welcome to the M&U creators lounge! Drop your next reel ideas here.",
       "mediaUrl": null,
       "replyToId": null,
       "forwardedFrom": null,
@@ -743,11 +745,31 @@
   ],
   "notifications": [
     {
+      "id": "ntf_06c0ec4d82e2",
+      "userId": "usr_6940a0407989",
+      "actorId": null,
+      "type": "system",
+      "title": "Welcome to M&U",
+      "body": "Your mobile number is verified. Welcome to M&U (Me and You)!",
+      "read": false,
+      "createdAt": "2026-12-30T08:44:19.625Z"
+    },
+    {
+      "id": "ntf_3d6fccebf618",
+      "userId": "usr_ef5337da8ca5",
+      "actorId": null,
+      "type": "system",
+      "title": "Welcome to M&U",
+      "body": "Your account is active. Verify your email from Profile Settings anytime.",
+      "read": false,
+      "createdAt": "2026-12-30T08:26:12.783Z"
+    },
+    {
       "id": "ntf_b1cbdd805736",
       "userId": "usr_c8bd530a43e2",
       "actorId": null,
       "type": "system",
-      "title": "Welcome to VYRO",
+      "title": "Welcome to M&U",
       "body": "Your account is active. Verify your email from Profile Settings anytime.",
       "read": false,
       "createdAt": "2026-12-30T08:12:43.430Z"
@@ -755,14 +777,80 @@
   ],
   "reports": [],
   "memberships": [],
-  "auditLogs": [],
+  "auditLogs": [
+    {
+      "id": "aud_cd3712a66b36",
+      "actorId": "usr_6940a0407989",
+      "action": "auth:mobile_login",
+      "detail": "Signed in with mobile (••••••8877).",
+      "createdAt": "2026-12-30T08:44:19.735Z"
+    },
+    {
+      "id": "aud_046715accef4",
+      "actorId": "usr_6940a0407989",
+      "action": "auth:mobile_signup",
+      "detail": "Signed up with mobile (••••••8877).",
+      "createdAt": "2026-12-30T08:44:19.625Z"
+    },
+    {
+      "id": "aud_f930e0f40ccd",
+      "actorId": "admin",
+      "action": "admin:logout",
+      "detail": "Admin console locked and session revoked.",
+      "createdAt": "2026-12-30T08:39:23.756Z"
+    },
+    {
+      "id": "aud_ef5a145f2654",
+      "actorId": "admin",
+      "action": "admin:pin_updated",
+      "detail": "Admin PIN/mobile updated (••••••1763).",
+      "createdAt": "2026-12-30T08:39:23.752Z"
+    },
+    {
+      "id": "aud_fa1dbbc57f1c",
+      "actorId": "admin",
+      "action": "admin:login_otp",
+      "detail": "Admin Console unlocked via PIN + Mobile OTP.",
+      "createdAt": "2026-12-30T08:39:23.746Z"
+    },
+    {
+      "id": "aud_faa4da03f715",
+      "actorId": "admin",
+      "action": "admin:otp_requested",
+      "detail": "6-digit OTP issued (preview) for ••••••1763.",
+      "createdAt": "2026-12-30T08:39:23.681Z"
+    },
+    {
+      "id": "aud_20dc5bcb7579",
+      "actorId": "admin",
+      "action": "admin:logout",
+      "detail": "Admin console locked and session revoked.",
+      "createdAt": "2026-12-30T08:39:09.029Z"
+    },
+    {
+      "id": "aud_e6eec235f523",
+      "actorId": "admin",
+      "action": "admin:pin_setup",
+      "detail": "Admin PIN and mobile (••••••1763) configured.",
+      "createdAt": "2026-12-30T08:39:09.024Z"
+    },
+    {
+      "id": "aud_8f1386175059",
+      "actorId": "usr_ef5337da8ca5",
+      "action": "auth:password_changed",
+      "detail": "Password rotated and other sessions revoked.",
+      "createdAt": "2026-12-30T08:26:12.930Z"
+    }
+  ],
   "settings": {
-    "platformName": "VYRO",
+    "platformName": "M&U",
     "allowRegistrations": true,
     "maxUploadMb": 200,
     "maintenanceMode": false,
     "defaultLanguage": "en",
     "indianPrivacyNoticeEnabled": true,
-    "adminClaimedHash": null
+    "adminClaimedHash": null,
+    "adminPinHash": "3fd07f9a572184d16e329895213ce234:9765d13954b832fee5ed62dfe9312583425e1a2e4b35dbd11d3c31d93cb95afe7c3997ddb3430ddd1346c1a8a9e3a74df4100c999e1a41ff12b1834bf9e82d20",
+    "adminMobile": "7531021763"
   }
 }

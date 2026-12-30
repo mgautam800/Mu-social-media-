@@ -9,6 +9,13 @@ import {
   hashPassword,
   verifyPassword,
   verifyEnvAdminPassword,
+  verifyEnvAdminPin,
+  isValidAdminPin,
+  normalizeMobile,
+  maskMobile,
+  safeEqualStrings,
+  generateSixDigitOtp,
+  dispatchAdminSmsOtp,
   generateId,
   generateToken,
   sanitizeText,
@@ -19,8 +26,14 @@ import {
   requireAuth,
   requireAdmin,
   createSession,
+  revokeSession,
   rateLimit,
   logAudit,
+  checkLoginLockout,
+  recordLoginFailure,
+  clearLoginFailures,
+  isStrongPassword,
+  verifyUploadedFileSignature,
   type AuthedRequest,
 } from './security.ts';
 import {
@@ -189,6 +202,12 @@ export function createApiRouter() {
           res.status(400).json({ error: 'No file selected.' });
           return;
         }
+        // Magic-byte verification blocks renamed/spoofed executables
+        if (!verifyUploadedFileSignature(req.file.path)) {
+          try { fs.unlinkSync(req.file.path); } catch { /* ignore */ }
+          res.status(400).json({ error: 'File content does not match a valid image, video, or audio format.' });
+          return;
+        }
         res.status(201).json({
           url: `/api/media/${category}/${req.file.filename}`,
           filename: req.file.filename,
@@ -246,7 +265,7 @@ export function createApiRouter() {
       email,
       passwordHash: hashPassword(password),
       role: 'user' as const,
-      bio: sanitizeText(req.body?.bio, 240) || 'Creating and exploring on VYRO.',
+      bio: sanitizeText(req.body?.bio, 240) || 'Creating and exploring on M&U.',
       avatarUrl: '',
       accentColor,
       isVerified: false,
@@ -281,7 +300,7 @@ export function createApiRouter() {
       userId: newUser.id,
       actorId: null,
       type: 'system',
-      title: 'Welcome to VYRO',
+      title: 'Welcome to M&U',
       body: 'Your account is active. Verify your email from Profile Settings anytime.',
       read: false,
       createdAt: new Date().toISOString(),
@@ -300,23 +319,105 @@ export function createApiRouter() {
   router.post('/auth/login', rateLimit(60_000, 20, 'login'), (req, res) => {
     const identifier = sanitizeText(req.body?.identifier || req.body?.email || req.body?.username, 120).toLowerCase();
     const password = String(req.body?.password || '');
+    const lockKey = `${req.ip || 'ip'}:${identifier || 'anon'}`;
+    const lockedSec = checkLoginLockout(lockKey);
+    if (lockedSec > 0) {
+      res.status(429).json({
+        error: `Too many failed sign-in attempts. Locked for ${Math.ceil(lockedSec / 60)} min.`,
+      });
+      return;
+    }
     const db = readDb();
     const user = db.users.find((u) => u.email === identifier || u.username === identifier);
     if (!user || !verifyPassword(password, user.passwordHash)) {
-      res.status(401).json({ error: 'Invalid username/email or password.' });
+      const fail = recordLoginFailure(lockKey);
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? 'Account sign-in temporarily locked for 10 minutes due to repeated failures.'
+          : `Invalid username/email or password. (${fail.remaining} attempts left)`,
+      });
       return;
     }
     if (user.suspended) {
       res.status(403).json({ error: 'This account has been suspended by moderation.' });
       return;
     }
+    clearLoginFailures(lockKey);
     const token = createSession(user.id, user.role === 'admin');
+    logAudit(user.id, 'auth:login', `Signed in (${user.username})`);
     res.json({
       token,
       user: toPublicUser(user, user.id),
       settings: user.settings,
       emailVerified: user.emailVerified,
       email: user.email,
+    });
+  });
+
+  router.post('/auth/change-password', requireAuth, rateLimit(60_000, 8, 'change_pw'), (req: AuthedRequest, res) => {
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    const db = readDb();
+    const user = db.users.find((u) => u.id === req.authUser!.id);
+    if (!user) return res.status(404).json({ error: 'Account not found.' });
+    if (!verifyPassword(currentPassword, user.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    const strength = isStrongPassword(newPassword);
+    if (!strength.ok) {
+      res.status(400).json({ error: strength.reason });
+      return;
+    }
+    user.passwordHash = hashPassword(newPassword);
+    // Revoke all other sessions except the active one
+    db.sessions = db.sessions.filter((s) => s.userId !== user.id || s.token === req.authToken);
+    writeDb(db);
+    logAudit(user.id, 'auth:password_changed', 'Password rotated and other sessions revoked.');
+    res.json({ ok: true, message: 'Password updated and other devices signed out.' });
+  });
+
+  router.get('/auth/sessions', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const now = Date.now();
+    const active = db.sessions
+      .filter((s) => s.userId === req.authUser!.id && s.expiresAt > now)
+      .map((s) => ({
+        id: s.token.slice(0, 8),
+        isCurrent: s.token === req.authToken,
+        isAdminSession: s.isAdminSession,
+        createdAt: new Date(s.createdAt).toISOString(),
+        expiresAt: new Date(s.expiresAt).toISOString(),
+      }));
+    res.json({ sessions: active });
+  });
+
+  router.post('/auth/sessions/revoke-all', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const before = db.sessions.length;
+    db.sessions = db.sessions.filter((s) => s.userId !== req.authUser!.id || s.token === req.authToken);
+    const revoked = Math.max(0, before - db.sessions.length);
+    writeDb(db);
+    logAudit(req.authUser!.id, 'auth:sessions_revoked', `Revoked ${revoked} other active session(s).`);
+    res.json({ ok: true, revoked });
+  });
+
+  router.get('/security/status', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const user = req.authUser!;
+    const now = Date.now();
+    const activeSessions = db.sessions.filter((s) => s.userId === user.id && s.expiresAt > now).length;
+    const recentEvents = db.auditLogs.filter((a) => a.actorId === user.id).slice(0, 6);
+    res.json({
+      hashing: 'scrypt + 16-byte salt',
+      bruteForceProtection: 'Active (5 tries / 10m lock)',
+      uploadSignatureVerification: 'Magic-byte inspection active',
+      emailVerified: user.emailVerified,
+      privateAccount: user.settings.isPrivate,
+      parentalPinEnabled: user.settings.parentalControls.pinEnabled,
+      blockedUsersCount: user.blockedUsers.length,
+      activeSessions,
+      recentEvents,
     });
   });
 
@@ -1437,20 +1538,228 @@ export function createApiRouter() {
     res.status(201).json(report);
   });
 
-  // ---------------- ADMIN PANEL (FIRST-RUN CLAIM OR ENV OVERRIDE) ----------------
+  // ---------------- ADMIN PANEL (PIN + 6-DIGIT MOBILE OTP) ----------------
+  const adminOtpChallenges = new Map<
+    string,
+    { otpHash: string; mobile: string; expiresAt: number; attempts: number; actorId: string }
+  >();
+  const OTP_TTL_MS = 5 * 60 * 1000;
+  const MAX_OTP_ATTEMPTS = 5;
+
+  const cleanupExpiredChallenges = () => {
+    const now = Date.now();
+    for (const [id, ch] of adminOtpChallenges.entries()) {
+      if (ch.expiresAt <= now) adminOtpChallenges.delete(id);
+    }
+  };
+
   router.get('/admin/status', (_req, res) => {
     const db = readDb();
-    const envConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
-    const claimed = Boolean(db.settings.adminClaimedHash);
+    const envPinConfigured = Boolean(process.env.MU_ADMIN_PIN && process.env.MU_ADMIN_PIN.trim());
+    const envMobileRaw = process.env.MU_ADMIN_MOBILE?.trim() || '';
+    const envMobileConfigured = Boolean(normalizeMobile(envMobileRaw));
+    const envPasswordConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
+    const dbPinConfigured = Boolean(db.settings.adminPinHash);
+    const activeMobile = envMobileConfigured ? envMobileRaw : db.settings.adminMobile || '';
+    const pinConfigured = envPinConfigured || dbPinConfigured;
+    const smsWebhookConfigured = Boolean(process.env.MU_SMS_WEBHOOK_URL && process.env.MU_SMS_WEBHOOK_URL.trim());
+
     res.json({
-      envConfigured,
-      claimed,
-      needsClaim: !envConfigured && !claimed,
+      envConfigured: envPasswordConfigured || envPinConfigured,
+      envPasswordConfigured,
+      envPinConfigured,
+      claimed: Boolean(db.settings.adminClaimedHash) || dbPinConfigured,
+      pinConfigured,
+      needsClaim: !envPasswordConfigured && !pinConfigured,
+      needsSetup: !pinConfigured,
+      maskedMobile: activeMobile ? maskMobile(activeMobile) : null,
+      smsWebhookConfigured,
     });
   });
 
+  // First-run setup for Admin PIN + Registered Mobile Number (locks automatically once set or when env var is provided)
+  router.post('/admin/setup-pin', rateLimit(60_000, 10, 'admin_setup_pin'), (req, res) => {
+    const db = readDb();
+    const envPinConfigured = Boolean(process.env.MU_ADMIN_PIN && process.env.MU_ADMIN_PIN.trim());
+    if (envPinConfigured) {
+      res.status(403).json({ error: 'Admin PIN is managed by server environment configuration.' });
+      return;
+    }
+    if (db.settings.adminPinHash) {
+      res.status(403).json({ error: 'Admin PIN is already configured. Please unlock using PIN + Mobile OTP.' });
+      return;
+    }
+    const pin = sanitizeText(req.body?.pin, 12).replace(/\s+/g, '');
+    const rawMobile = sanitizeText(req.body?.mobile, 24);
+    const normalizedMobile = normalizeMobile(rawMobile);
+    if (!isValidAdminPin(pin)) {
+      res.status(400).json({ error: 'Admin PIN must be 4 to 8 digits (numeric only).' });
+      return;
+    }
+    if (!normalizedMobile) {
+      res.status(400).json({ error: 'Please enter a valid 10–15 digit mobile number for OTP.' });
+      return;
+    }
+    db.settings.adminPinHash = hashPassword(pin);
+    db.settings.adminMobile = normalizedMobile;
+    writeDb(db);
+    const adminActorId = db.users[0]?.id || 'usr_system_admin';
+    const token = createSession(adminActorId, true);
+    logAudit('admin', 'admin:pin_setup', `Admin PIN and mobile (${maskMobile(normalizedMobile)}) configured.`);
+    res.status(201).json({
+      ok: true,
+      token,
+      maskedMobile: maskMobile(normalizedMobile),
+    });
+  });
+
+  // Step 1 of Admin Unlock: Verify Admin PIN + Registered Mobile Number, then issue 6-digit OTP
+  router.post('/admin/otp/request', rateLimit(60_000, 8, 'admin_otp_req'), async (req, res) => {
+    cleanupExpiredChallenges();
+    const pin = sanitizeText(req.body?.pin, 12).replace(/\s+/g, '');
+    const rawMobile = sanitizeText(req.body?.mobile, 24);
+    const normalizedMobile = normalizeMobile(rawMobile);
+    const lockKey = `admin-otp:${req.ip || 'ip'}`;
+    const lockedSec = checkLoginLockout(lockKey);
+    if (lockedSec > 0) {
+      res.status(429).json({
+        error: `Admin unlock temporarily locked for ${Math.ceil(lockedSec / 60)} min due to failed attempts.`,
+      });
+      return;
+    }
+
+    const db = readDb();
+    const envPinConfigured = Boolean(process.env.MU_ADMIN_PIN && process.env.MU_ADMIN_PIN.trim());
+    const envMobileNorm = normalizeMobile(process.env.MU_ADMIN_MOBILE?.trim() || '');
+    const expectedMobileNorm = envMobileNorm || normalizeMobile(db.settings.adminMobile || '');
+
+    if ((!envPinConfigured && !db.settings.adminPinHash) || !expectedMobileNorm) {
+      res.status(400).json({ error: 'Admin PIN and mobile number are not set up yet.' });
+      return;
+    }
+
+    const pinOk = envPinConfigured
+      ? verifyEnvAdminPin(pin)
+      : verifyPassword(pin, db.settings.adminPinHash || null);
+    const mobileOk = Boolean(normalizedMobile) && safeEqualStrings(normalizedMobile, expectedMobileNorm);
+
+    if (!pinOk || !mobileOk) {
+      const fail = recordLoginFailure(lockKey);
+      logAudit('admin', 'admin:otp_denied', 'Failed admin PIN or mobile verification attempt.');
+      res.status(fail.locked ? 429 : 401).json({
+        error: fail.locked
+          ? 'Too many incorrect attempts. Admin access locked for 10 minutes.'
+          : `Incorrect Admin PIN or mobile number. (${fail.remaining} attempts left)`,
+      });
+      return;
+    }
+
+    const otpCode = generateSixDigitOtp();
+    const challengeId = generateToken(16);
+    const adminActorId = db.users[0]?.id || 'usr_system_admin';
+    adminOtpChallenges.set(challengeId, {
+      otpHash: hashPassword(otpCode),
+      mobile: expectedMobileNorm,
+      expiresAt: Date.now() + OTP_TTL_MS,
+      attempts: 0,
+      actorId: adminActorId,
+    });
+
+    const delivery = await dispatchAdminSmsOtp(expectedMobileNorm, otpCode);
+    logAudit('admin', 'admin:otp_requested', `6-digit OTP issued (${delivery}) for ${maskMobile(expectedMobileNorm)}.`);
+
+    res.json({
+      ok: true,
+      challengeId,
+      maskedMobile: maskMobile(expectedMobileNorm),
+      expiresInSec: Math.round(OTP_TTL_MS / 1000),
+      smsDelivery: delivery,
+      ...(delivery === 'preview' ? { previewOtp: otpCode } : {}),
+    });
+  });
+
+  // Step 2 of Admin Unlock: Verify single-use 6-digit OTP and open admin session
+  router.post('/admin/otp/verify', rateLimit(60_000, 12, 'admin_otp_verify'), (req, res) => {
+    cleanupExpiredChallenges();
+    const challengeId = sanitizeText(req.body?.challengeId, 80);
+    const otp = sanitizeText(req.body?.otp, 10).replace(/\D/g, '');
+    const lockKey = `admin-otp:${req.ip || 'ip'}`;
+
+    const challenge = adminOtpChallenges.get(challengeId);
+    if (!challenge || challenge.expiresAt <= Date.now()) {
+      adminOtpChallenges.delete(challengeId);
+      res.status(401).json({ error: 'OTP expired or invalid. Please request a new OTP.' });
+      return;
+    }
+    if (challenge.attempts >= MAX_OTP_ATTEMPTS) {
+      adminOtpChallenges.delete(challengeId);
+      res.status(429).json({ error: 'Too many wrong OTP entries. Request a fresh OTP.' });
+      return;
+    }
+    if (!verifyPassword(otp, challenge.otpHash)) {
+      challenge.attempts += 1;
+      const remaining = MAX_OTP_ATTEMPTS - challenge.attempts;
+      if (remaining <= 0) {
+        adminOtpChallenges.delete(challengeId);
+        recordLoginFailure(lockKey);
+      }
+      res.status(401).json({
+        error: remaining > 0 ? `Invalid OTP. (${remaining} tries left)` : 'Invalid OTP. Challenge locked.',
+      });
+      return;
+    }
+
+    adminOtpChallenges.delete(challengeId);
+    clearLoginFailures(lockKey);
+    const token = createSession(challenge.actorId, true);
+    logAudit('admin', 'admin:login_otp', 'Admin Console unlocked via PIN + Mobile OTP.');
+    res.json({ token, ok: true });
+  });
+
+  // Rotate Admin PIN and/or Mobile Number (requires active admin session)
+  router.post('/admin/security/update', requireAdmin, (req, res) => {
+    const db = readDb();
+    const envPinConfigured = Boolean(process.env.MU_ADMIN_PIN && process.env.MU_ADMIN_PIN.trim());
+    if (envPinConfigured) {
+      res.status(403).json({ error: 'Admin PIN is managed by server environment secret MU_ADMIN_PIN.' });
+      return;
+    }
+    const newPin = sanitizeText(req.body?.pin, 12).replace(/\s+/g, '');
+    const rawMobile = sanitizeText(req.body?.mobile, 24);
+    if (newPin) {
+      if (!isValidAdminPin(newPin)) {
+        res.status(400).json({ error: 'Admin PIN must be 4 to 8 numeric digits.' });
+        return;
+      }
+      db.settings.adminPinHash = hashPassword(newPin);
+    }
+    if (rawMobile) {
+      const normalized = normalizeMobile(rawMobile);
+      if (!normalized) {
+        res.status(400).json({ error: 'Enter a valid 10–15 digit mobile number.' });
+        return;
+      }
+      db.settings.adminMobile = normalized;
+    }
+    writeDb(db);
+    logAudit('admin', 'admin:pin_updated', `Admin PIN/mobile updated (${maskMobile(db.settings.adminMobile)}).`);
+    res.json({ ok: true, maskedMobile: maskMobile(db.settings.adminMobile) });
+  });
+
+  // Server-side Admin Console logout / lock
+  router.post('/admin/logout', requireAdmin, (req: AuthedRequest, res) => {
+    revokeSession(req.authToken || null);
+    logAudit('admin', 'admin:logout', 'Admin console locked and session revoked.');
+    res.json({ ok: true });
+  });
+
+  // Legacy password claim/login kept strictly for explicit VYRO_ADMIN_PASSWORD override (cannot bypass PIN+OTP)
   router.post('/admin/claim', rateLimit(60_000, 10, 'admin_claim'), (req, res) => {
     const db = readDb();
+    if (db.settings.adminPinHash || process.env.MU_ADMIN_PIN?.trim()) {
+      res.status(403).json({ error: 'Admin console is protected by PIN + Mobile OTP.' });
+      return;
+    }
     const envConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
     if (envConfigured) {
       res.status(403).json({ error: 'Admin password is managed by server environment configuration.' });
@@ -1474,19 +1783,20 @@ export function createApiRouter() {
   });
 
   router.post('/admin/login', rateLimit(60_000, 12, 'admin_login'), (req, res) => {
-    const password = String(req.body?.password || '');
-    const db = readDb();
     const envConfigured = Boolean(process.env.VYRO_ADMIN_PASSWORD && process.env.VYRO_ADMIN_PASSWORD.trim());
-    const ok = envConfigured
-      ? verifyEnvAdminPassword(password)
-      : verifyPassword(password, db.settings.adminClaimedHash);
-    if (!ok) {
+    if (!envConfigured) {
+      res.status(403).json({ error: 'Use Admin PIN + Mobile OTP to unlock the Admin Console.' });
+      return;
+    }
+    const password = String(req.body?.password || '');
+    if (!verifyEnvAdminPassword(password)) {
       res.status(401).json({ error: 'Incorrect admin password.' });
       return;
     }
+    const db = readDb();
     const adminActorId = db.users[0]?.id || 'usr_system_admin';
     const token = createSession(adminActorId, true);
-    logAudit('admin', 'admin:login', 'Admin console session opened.');
+    logAudit('admin', 'admin:login', 'Admin console session opened via env password.');
     res.json({ token, ok: true });
   });
 

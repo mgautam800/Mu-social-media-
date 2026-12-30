@@ -66,7 +66,7 @@ export function LibraryStudioView({
       <div className="rounded-3xl p-10 text-center bg-white/80 dark:bg-white/[0.045] border border-slate-200 dark:border-white/10 space-y-4">
         {mode === 'library' ? <ListVideo className="w-10 h-10 mx-auto text-violet-500" /> : <BarChart3 className="w-10 h-10 mx-auto text-cyan-500" />}
         <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-          {mode === 'library' ? 'Your Library & Watch History' : 'VYRO Creator Studio'}
+          {mode === 'library' ? 'Your Library & Watch History' : 'M&U Creator Studio'}
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">
           {mode === 'library'

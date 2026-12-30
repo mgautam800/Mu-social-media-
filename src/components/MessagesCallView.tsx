@@ -304,7 +304,7 @@ export function MessagesCallView({
     const isGroup = selectedPeers.length > 1 || Boolean(groupName.trim());
     const conv = await apiRequest<ConversationItem>('/api/conversations', {
       method: 'POST',
-      body: JSON.stringify({ isGroup, name: groupName.trim() || 'VYRO Group', participantIds: selectedPeers }),
+      body: JSON.stringify({ isGroup, name: groupName.trim() || 'M&U Group', participantIds: selectedPeers }),
     });
     setShowNewGroup(false);
     setGroupName('');

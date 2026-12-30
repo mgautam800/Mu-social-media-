@@ -23,7 +23,11 @@ export interface UserRecord {
   username: string;
   displayName: string;
   email: string;
-  passwordHash: string | null; // null for read-only showcase creator profiles
+  passwordHash: string | null; // null for read-only showcase creator profiles or OAuth/mobile-only accounts
+  mobile?: string | null;
+  mobileVerified?: boolean;
+  authProvider?: 'local' | 'mobile' | 'google' | 'apple';
+  providerId?: string | null;
   role: UserRole;
   bio: string;
   avatarUrl: string;
@@ -265,6 +269,8 @@ export interface PlatformSettings {
   defaultLanguage: LanguageCode;
   indianPrivacyNoticeEnabled: boolean;
   adminClaimedHash: string | null;
+  adminPinHash?: string | null;
+  adminMobile?: string | null;
 }
 
 export interface AuditLogRecord {

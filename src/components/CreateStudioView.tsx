@@ -26,7 +26,7 @@ export function CreateStudioView({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('Filmmaking');
-  const [hashtags, setHashtags] = useState('#vyro #creators');
+  const [hashtags, setHashtags] = useState('#meandyou #creators');
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(30);
   const [storyPrivacy, setStoryPrivacy] = useState<'everyone' | 'followers' | 'close_friends'>('everyone');
@@ -130,7 +130,7 @@ export function CreateStudioView({
   return (
     <div className="max-w-3xl mx-auto space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">Create on VYRO</h1>
+        <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">Create on M&amp;U</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400">
           Real multipart uploads stored safely on your Express backend with range streaming.
         </p>
