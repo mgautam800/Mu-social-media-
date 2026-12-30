@@ -4,6 +4,7 @@ import express, { type Request, type Response } from 'express';
 import multer from 'multer';
 import { GoogleGenAI } from '@google/genai';
 import { readDb, writeDb, defaultUserSettings, normalizeUserSettings, getStorageUsageMb } from './db.ts';
+import type { CommentRecord, UserRecord } from './types.ts';
 import {
   UPLOADS_ROOT,
   ALLOWED_UPLOAD_CATEGORIES,
@@ -62,6 +63,39 @@ const ALLOWED_CHAT_DOC_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/octet-stream',
 ]);
+
+function isBlockedBetween(a: UserRecord | undefined | null, b: UserRecord | undefined | null): boolean {
+  if (!a || !b) return false;
+  return a.blockedUsers.includes(b.id) || b.blockedUsers.includes(a.id);
+}
+
+function serializeComments(
+  comments: CommentRecord[],
+  userMap: Map<string, UserRecord>,
+  viewer: UserRecord | null | undefined,
+  ownerId: string
+) {
+  const viewerId = viewer?.id || null;
+  const canModerate = Boolean(viewer && (viewer.id === ownerId || viewer.role === 'admin'));
+  return comments
+    .filter((c) => {
+      if (c.hidden && !canModerate) return false;
+      if (viewer && viewer.role !== 'admin') {
+        const author = userMap.get(c.authorId);
+        if (viewer.blockedUsers.includes(c.authorId)) return false;
+        if (author && author.blockedUsers.includes(viewer.id)) return false;
+      }
+      return true;
+    })
+    .map((c) => {
+      const author = userMap.get(c.authorId);
+      return {
+        ...c,
+        hidden: Boolean(c.hidden),
+        author: author ? toPublicUser(author, viewerId) : null,
+      };
+    });
+}
 
 const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
@@ -963,11 +997,23 @@ export function createApiRouter() {
     const db = readDb();
     const me = db.users.find((u) => u.id === req.authUser!.id);
     if (!me) return res.status(404).json({ error: 'Account not found.' });
-    const targetId = req.params.id;
+    const targetId = String(req.params.id || '');
+    if (targetId === me.id) {
+      return res.status(400).json({ error: 'You cannot block your own account.' });
+    }
+    const target = db.users.find((u) => u.id === targetId);
+    if (!target) return res.status(404).json({ error: 'User not found.' });
     const isBlocked = me.blockedUsers.includes(targetId);
-    me.blockedUsers = isBlocked
-      ? me.blockedUsers.filter((id) => id !== targetId)
-      : [...me.blockedUsers, targetId];
+    if (isBlocked) {
+      me.blockedUsers = me.blockedUsers.filter((id) => id !== targetId);
+    } else {
+      me.blockedUsers = [...me.blockedUsers, targetId];
+      // Blocking removes follow relationships both ways (like Instagram)
+      me.followers = me.followers.filter((id) => id !== targetId);
+      me.following = me.following.filter((id) => id !== targetId);
+      target.followers = target.followers.filter((id) => id !== me.id);
+      target.following = target.following.filter((id) => id !== me.id);
+    }
     writeDb(db);
     res.json({ blocked: !isBlocked, blockedUsers: me.blockedUsers });
   });
@@ -1016,6 +1062,7 @@ export function createApiRouter() {
         return {
           ...v,
           author: author ? toPublicUser(author, viewer?.id || null) : null,
+          comments: serializeComments(v.comments, userMap, viewer, v.authorId),
           isLiked: viewer ? v.likes.includes(viewer.id) : false,
           isSaved: viewer ? viewer.savedVideoIds.includes(v.id) : false,
           isWatchLater: viewer ? viewer.watchLaterIds.includes(v.id) : false,
@@ -1206,12 +1253,17 @@ export function createApiRouter() {
     const db = readDb();
     const video = db.videos.find((v) => v.id === req.params.id);
     if (!video) return res.status(404).json({ error: 'Video not found.' });
-    const comment = {
+    const owner = db.users.find((u) => u.id === video.authorId);
+    if (isBlockedBetween(owner, req.authUser)) {
+      return res.status(403).json({ error: 'You cannot comment on this video.' });
+    }
+    const comment: CommentRecord = {
       id: generateId('cmt'),
       authorId: req.authUser!.id,
       text,
       parentId: req.body?.parentId ? sanitizeText(req.body.parentId, 80) : null,
       likes: [],
+      hidden: false,
       createdAt: new Date().toISOString(),
     };
     video.comments.push(comment);
@@ -1221,6 +1273,37 @@ export function createApiRouter() {
       ...comment,
       author: toPublicUser(req.authUser!, req.authUser!.id),
     });
+  });
+
+  router.patch('/videos/:id/comments/:commentId/hide', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const video = db.videos.find((v) => v.id === req.params.id);
+    if (!video) return res.status(404).json({ error: 'Video not found.' });
+    const isOwner = video.authorId === req.authUser!.id;
+    if (!isOwner && req.authUser!.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the creator can hide or unhide comments.' });
+    }
+    const comment = video.comments.find((c) => c.id === req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+    comment.hidden = typeof req.body?.hidden === 'boolean' ? req.body.hidden : !comment.hidden;
+    writeDb(db);
+    res.json({ ok: true, id: comment.id, hidden: Boolean(comment.hidden) });
+  });
+
+  router.delete('/videos/:id/comments/:commentId', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const video = db.videos.find((v) => v.id === req.params.id);
+    if (!video) return res.status(404).json({ error: 'Video not found.' });
+    const comment = video.comments.find((c) => c.id === req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+    const allowed =
+      video.authorId === req.authUser!.id ||
+      comment.authorId === req.authUser!.id ||
+      req.authUser!.role === 'admin';
+    if (!allowed) return res.status(403).json({ error: 'Not allowed to delete this comment.' });
+    video.comments = video.comments.filter((c) => c.id !== comment.id);
+    writeDb(db);
+    res.json({ ok: true, id: comment.id });
   });
 
   // ---------------- REELS (TIKTOK SHORT VIDEO) ----------------
@@ -1242,6 +1325,7 @@ export function createApiRouter() {
         return {
           ...r,
           author: author ? toPublicUser(author, viewer?.id || null) : null,
+          comments: serializeComments(r.comments, userMap, viewer, r.authorId),
           isLiked: viewer ? r.likes.includes(viewer.id) : false,
           isSaved: viewer ? viewer.savedReelIds.includes(r.id) : false,
         };
@@ -1337,17 +1421,53 @@ export function createApiRouter() {
     const db = readDb();
     const reel = db.reels.find((r) => r.id === req.params.id);
     if (!reel) return res.status(404).json({ error: 'Reel not found.' });
-    const comment = {
+    const owner = db.users.find((u) => u.id === reel.authorId);
+    if (isBlockedBetween(owner, req.authUser)) {
+      return res.status(403).json({ error: 'You cannot comment on this reel.' });
+    }
+    const comment: CommentRecord = {
       id: generateId('rcmt'),
       authorId: req.authUser!.id,
       text,
       parentId: null,
       likes: [],
+      hidden: false,
       createdAt: new Date().toISOString(),
     };
     reel.comments.push(comment);
     writeDb(db);
     res.status(201).json({ ...comment, author: toPublicUser(req.authUser!, req.authUser!.id) });
+  });
+
+  router.patch('/reels/:id/comments/:commentId/hide', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const reel = db.reels.find((r) => r.id === req.params.id);
+    if (!reel) return res.status(404).json({ error: 'Reel not found.' });
+    const isOwner = reel.authorId === req.authUser!.id;
+    if (!isOwner && req.authUser!.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the creator can hide or unhide comments.' });
+    }
+    const comment = reel.comments.find((c) => c.id === req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+    comment.hidden = typeof req.body?.hidden === 'boolean' ? req.body.hidden : !comment.hidden;
+    writeDb(db);
+    res.json({ ok: true, id: comment.id, hidden: Boolean(comment.hidden) });
+  });
+
+  router.delete('/reels/:id/comments/:commentId', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const reel = db.reels.find((r) => r.id === req.params.id);
+    if (!reel) return res.status(404).json({ error: 'Reel not found.' });
+    const comment = reel.comments.find((c) => c.id === req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+    const allowed =
+      reel.authorId === req.authUser!.id ||
+      comment.authorId === req.authUser!.id ||
+      req.authUser!.role === 'admin';
+    if (!allowed) return res.status(403).json({ error: 'Not allowed to delete this comment.' });
+    reel.comments = reel.comments.filter((c) => c.id !== comment.id);
+    writeDb(db);
+    res.json({ ok: true, id: comment.id });
   });
 
   // ---------------- STORIES (INSTAGRAM 24H) ----------------
@@ -1458,11 +1578,17 @@ export function createApiRouter() {
   router.get('/posts', attachOptionalAuth, (req: AuthedRequest, res) => {
     const db = readDb();
     const userMap = getUserMap();
-    const viewerId = req.authUser?.id || null;
+    const viewer = req.authUser;
+    const viewerId = viewer?.id || null;
+    const list =
+      viewer && viewer.blockedUsers.length > 0
+        ? db.posts.filter((p) => !viewer.blockedUsers.includes(p.authorId))
+        : db.posts;
     res.json(
-      db.posts.map((p) => ({
+      list.map((p) => ({
         ...p,
         author: userMap.get(p.authorId) ? toPublicUser(userMap.get(p.authorId)!, viewerId) : null,
+        comments: serializeComments(p.comments, userMap, viewer, p.authorId),
         isLiked: viewerId ? p.likes.includes(viewerId) : false,
       }))
     );
@@ -1516,6 +1642,62 @@ export function createApiRouter() {
     }
     writeDb(db);
     res.json({ pollOptions: post.pollOptions });
+  });
+
+  router.post('/posts/:id/comments', requireAuth, (req: AuthedRequest, res) => {
+    const text = sanitizeText(req.body?.text, 500);
+    if (!text) return res.status(400).json({ error: 'Comment cannot be empty.' });
+    const db = readDb();
+    const post = db.posts.find((p) => p.id === req.params.id);
+    if (!post) return res.status(404).json({ error: 'Post not found.' });
+    const owner = db.users.find((u) => u.id === post.authorId);
+    if (isBlockedBetween(owner, req.authUser)) {
+      return res.status(403).json({ error: 'You cannot comment on this post.' });
+    }
+    const comment: CommentRecord = {
+      id: generateId('pcmt'),
+      authorId: req.authUser!.id,
+      text,
+      parentId: null,
+      likes: [],
+      hidden: false,
+      createdAt: new Date().toISOString(),
+    };
+    post.comments.push(comment);
+    writeDb(db);
+    pushNotification(post.authorId, req.authUser!.id, 'comment', 'New comment', `${req.authUser!.displayName}: ${text.slice(0, 60)}`, 'post', post.id);
+    res.status(201).json({ ...comment, author: toPublicUser(req.authUser!, req.authUser!.id) });
+  });
+
+  router.patch('/posts/:id/comments/:commentId/hide', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const post = db.posts.find((p) => p.id === req.params.id);
+    if (!post) return res.status(404).json({ error: 'Post not found.' });
+    const isOwner = post.authorId === req.authUser!.id;
+    if (!isOwner && req.authUser!.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the creator can hide or unhide comments.' });
+    }
+    const comment = post.comments.find((c) => c.id === req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+    comment.hidden = typeof req.body?.hidden === 'boolean' ? req.body.hidden : !comment.hidden;
+    writeDb(db);
+    res.json({ ok: true, id: comment.id, hidden: Boolean(comment.hidden) });
+  });
+
+  router.delete('/posts/:id/comments/:commentId', requireAuth, (req: AuthedRequest, res) => {
+    const db = readDb();
+    const post = db.posts.find((p) => p.id === req.params.id);
+    if (!post) return res.status(404).json({ error: 'Post not found.' });
+    const comment = post.comments.find((c) => c.id === req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Comment not found.' });
+    const allowed =
+      post.authorId === req.authUser!.id ||
+      comment.authorId === req.authUser!.id ||
+      req.authUser!.role === 'admin';
+    if (!allowed) return res.status(403).json({ error: 'Not allowed to delete this comment.' });
+    post.comments = post.comments.filter((c) => c.id !== comment.id);
+    writeDb(db);
+    res.json({ ok: true, id: comment.id });
   });
 
   // ---------------- CHAT & MESSAGING ----------------

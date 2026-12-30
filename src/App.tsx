@@ -18,11 +18,17 @@ import {
   X,
   LogIn,
   LogOut,
+  Eye,
+  EyeOff,
+  Trash2,
+  Ban,
+  Send,
 } from 'lucide-react';
 import { apiRequest, getAdminToken, getAuthToken, getWebSocketUrl, setAdminToken, setAuthToken } from './lib/api';
 import { formatCount, formatDuration, t, timeAgo } from './lib/i18n';
 import type {
   AppTab,
+  CommentItem,
   NotificationItem,
   PostItem,
   PublicUser,
@@ -295,6 +301,67 @@ export default function App() {
     }
     await apiRequest(`/api/posts/${postId}/like`, { method: 'POST' });
     loadFeeds();
+  };
+
+  const [openPostCommentsId, setOpenPostCommentsId] = useState<string | null>(null);
+  const [postCommentText, setPostCommentText] = useState('');
+
+  const submitPostComment = async (e: React.FormEvent, postId: string) => {
+    e.preventDefault();
+    if (!currentUser) return setShowAuth(true);
+    if (!postCommentText.trim()) return;
+    try {
+      await apiRequest(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ text: postCommentText.trim() }),
+      });
+      setPostCommentText('');
+      loadFeeds();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not post comment.');
+    }
+  };
+
+  const toggleHidePostComment = async (postId: string, c: CommentItem) => {
+    if (!currentUser) return setShowAuth(true);
+    try {
+      const res = await apiRequest<{ hidden: boolean }>(
+        `/api/posts/${postId}/comments/${c.id}/hide`,
+        { method: 'PATCH', body: JSON.stringify({ hidden: !c.hidden }) }
+      );
+      notify(res.hidden ? 'Comment hidden from viewers.' : 'Comment unhidden.');
+      loadFeeds();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update comment.');
+    }
+  };
+
+  const deletePostComment = async (postId: string, c: CommentItem) => {
+    if (!currentUser) return setShowAuth(true);
+    try {
+      await apiRequest(`/api/posts/${postId}/comments/${c.id}`, { method: 'DELETE' });
+      notify('Comment deleted.');
+      loadFeeds();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not delete comment.');
+    }
+  };
+
+  const blockPostCommenter = async (c: CommentItem) => {
+    if (!currentUser) return setShowAuth(true);
+    try {
+      const res = await apiRequest<{ blocked: boolean }>(`/api/users/${c.authorId}/block`, {
+        method: 'POST',
+      });
+      notify(
+        res.blocked
+          ? `${c.author?.displayName || 'User'} blocked and removed from your followers.`
+          : `${c.author?.displayName || 'User'} unblocked.`
+      );
+      loadFeeds();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not block user.');
+    }
   };
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
@@ -799,8 +866,104 @@ export default function App() {
                               <Heart className={`w-4 h-4 ${p.isLiked ? 'fill-pink-500 text-pink-500' : ''}`} />
                               <span className="font-mono-num">{p.likes.length}</span>
                             </button>
-                            <span>{p.comments.length} comments</span>
+                            <button
+                              type="button"
+                              onClick={() => setOpenPostCommentsId((cur) => (cur === p.id ? null : p.id))}
+                              className="flex items-center gap-1 hover:text-violet-500"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                              <span>{p.comments.length} comments</span>
+                            </button>
                           </div>
+                          {openPostCommentsId === p.id && (
+                            <div className="pt-3 mt-2 border-t border-slate-200/70 dark:border-white/10 space-y-2.5">
+                              <div className="space-y-2 max-h-60 overflow-y-auto mu-scrollbar">
+                                {p.comments.map((c) => {
+                                  const isOwner = Boolean(currentUser && (currentUser.id === p.authorId || currentUser.role === 'admin'));
+                                  const canDelete = Boolean(isOwner || (currentUser && currentUser.id === c.authorId));
+                                  const canBlock = Boolean(currentUser && currentUser.id !== c.authorId);
+                                  return (
+                                    <div
+                                      key={c.id}
+                                      className={`flex items-start gap-2.5 p-2 rounded-xl text-xs ${
+                                        c.hidden ? 'bg-amber-500/10 border border-amber-500/25' : 'bg-slate-100/70 dark:bg-white/[0.04]'
+                                      }`}
+                                    >
+                                      <Avatar
+                                        user={c.author || { displayName: 'Viewer', avatarUrl: '', accentColor: '#7C3AED', isVerified: false }}
+                                        size="xs"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center flex-wrap gap-1.5">
+                                          <span className="font-semibold text-slate-900 dark:text-white">
+                                            {c.author?.displayName || 'Member'}
+                                          </span>
+                                          <span className="text-slate-400">{timeAgo(c.createdAt)}</span>
+                                          {c.hidden && (
+                                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300 text-[10px] font-semibold">
+                                              Hidden
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="text-slate-700 dark:text-slate-200 mt-0.5 break-words">{c.text}</p>
+                                        {(isOwner || canDelete || canBlock) && (
+                                          <div className="flex items-center gap-3 mt-1.5 text-[11px] font-medium">
+                                            {isOwner && (
+                                              <button
+                                                type="button"
+                                                onClick={() => toggleHidePostComment(p.id, c)}
+                                                className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 hover:underline"
+                                              >
+                                                {c.hidden ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                                <span>{c.hidden ? 'Unhide' : 'Hide'}</span>
+                                              </button>
+                                            )}
+                                            {canDelete && (
+                                              <button
+                                                type="button"
+                                                onClick={() => deletePostComment(p.id, c)}
+                                                className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline"
+                                              >
+                                                <Trash2 className="w-3 h-3" />
+                                                <span>Delete</span>
+                                              </button>
+                                            )}
+                                            {canBlock && (
+                                              <button
+                                                type="button"
+                                                onClick={() => blockPostCommenter(c)}
+                                                className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:underline"
+                                              >
+                                                <Ban className="w-3 h-3" />
+                                                <span>Block</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                                {p.comments.length === 0 && (
+                                  <p className="text-xs text-slate-500 text-center py-2">No comments yet.</p>
+                                )}
+                              </div>
+                              <form onSubmit={(e) => submitPostComment(e, p.id)} className="flex items-center gap-2">
+                                <input
+                                  value={postCommentText}
+                                  onChange={(e) => setPostCommentText(e.target.value)}
+                                  placeholder="Write a comment..."
+                                  className="flex-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/5 text-xs text-slate-900 dark:text-white"
+                                />
+                                <button
+                                  type="submit"
+                                  className="px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-medium inline-flex items-center gap-1"
+                                >
+                                  <Send className="w-3 h-3" /> Post
+                                </button>
+                              </form>
+                            </div>
+                          )}
                         </article>
                       );
                     })}

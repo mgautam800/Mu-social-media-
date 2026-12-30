@@ -11,6 +11,10 @@ import {
   Play,
   Send,
   Settings2,
+  Eye,
+  EyeOff,
+  Trash2,
+  Ban,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { formatCount, formatDuration, timeAgo } from '../lib/i18n';
@@ -91,12 +95,65 @@ export function VideoPlayerModal({
     e.preventDefault();
     if (!currentUser) return onNeedAuth();
     if (!commentText.trim()) return;
-    const added = await apiRequest<CommentItem>(`/api/videos/${video.id}/comments`, {
-      method: 'POST',
-      body: JSON.stringify({ text: commentText.trim() }),
-    });
-    setComments((prev) => [...prev, added]);
-    setCommentText('');
+    try {
+      const added = await apiRequest<CommentItem>(`/api/videos/${video.id}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ text: commentText.trim() }),
+      });
+      setComments((prev) => [...prev, added]);
+      setCommentText('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not post comment.');
+    }
+  };
+
+  const canModerateVideo = Boolean(
+    currentUser && (currentUser.id === video.authorId || currentUser.role === 'admin')
+  );
+
+  const toggleHideComment = async (c: CommentItem) => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      const res = await apiRequest<{ hidden: boolean }>(
+        `/api/videos/${video.id}/comments/${c.id}/hide`,
+        { method: 'PATCH', body: JSON.stringify({ hidden: !c.hidden }) }
+      );
+      setComments((prev) => prev.map((x) => (x.id === c.id ? { ...x, hidden: res.hidden } : x)));
+      onNotify(res.hidden ? 'Comment hidden from viewers.' : 'Comment unhidden.');
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update comment.');
+    }
+  };
+
+  const deleteComment = async (c: CommentItem) => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      await apiRequest(`/api/videos/${video.id}/comments/${c.id}`, { method: 'DELETE' });
+      setComments((prev) => prev.filter((x) => x.id !== c.id));
+      onNotify('Comment deleted.');
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not delete comment.');
+    }
+  };
+
+  const blockCommenter = async (c: CommentItem) => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      const res = await apiRequest<{ blocked: boolean }>(`/api/users/${c.authorId}/block`, {
+        method: 'POST',
+      });
+      if (res.blocked) {
+        setComments((prev) => prev.filter((x) => x.authorId !== c.authorId));
+        onNotify(`${c.author?.displayName || 'User'} blocked and removed from your followers.`);
+      } else {
+        onNotify(`${c.author?.displayName || 'User'} unblocked.`);
+      }
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not block user.');
+    }
   };
 
   const createClip = async (e: React.FormEvent) => {
@@ -360,20 +417,69 @@ export function VideoPlayerModal({
               </button>
             </form>
             <div className="space-y-3">
-              {comments.map((c) => (
-                <div key={c.id} className="flex items-start gap-3">
-                  <Avatar user={c.author || { displayName: 'Viewer', avatarUrl: '', accentColor: '#4F46E5', isVerified: false }} size="xs" />
-                  <div className="min-w-0">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold text-slate-900 dark:text-white mr-2">
-                        {c.author?.displayName || 'Community Member'}
-                      </span>
-                      {timeAgo(c.createdAt)}
-                    </p>
-                    <p className="text-sm text-slate-700 dark:text-slate-200 mt-0.5">{c.text}</p>
+              {comments.map((c) => {
+                const isOwnComment = Boolean(currentUser && currentUser.id === c.authorId);
+                const canDelete = Boolean(canModerateVideo || isOwnComment);
+                const canBlock = Boolean(currentUser && currentUser.id !== c.authorId);
+                return (
+                  <div
+                    key={c.id}
+                    className={`flex items-start gap-3 p-2.5 rounded-2xl transition-colors ${
+                      c.hidden ? 'bg-amber-500/10 border border-amber-500/25 opacity-80' : 'hover:bg-slate-100/70 dark:hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    <Avatar user={c.author || { displayName: 'Viewer', avatarUrl: '', accentColor: '#4F46E5', isVerified: false }} size="xs" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {c.author?.displayName || 'Community Member'}
+                        </span>
+                        <span>{timeAgo(c.createdAt)}</span>
+                        {c.hidden && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300 text-[10px] font-semibold">
+                            Hidden
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-700 dark:text-slate-200 mt-0.5 break-words">{c.text}</p>
+                      {(canModerateVideo || canDelete || canBlock) && (
+                        <div className="flex items-center gap-3 mt-1.5 text-[11px] font-medium">
+                          {canModerateVideo && (
+                            <button
+                              type="button"
+                              onClick={() => toggleHideComment(c)}
+                              className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 hover:underline"
+                            >
+                              {c.hidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                              <span>{c.hidden ? 'Unhide' : 'Hide'}</span>
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => deleteComment(c)}
+                              className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                          {canBlock && (
+                            <button
+                              type="button"
+                              onClick={() => blockCommenter(c)}
+                              className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:underline"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Block</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {comments.length === 0 && (
                 <p className="text-sm text-slate-500 dark:text-slate-400">No comments yet. Start the conversation.</p>
               )}

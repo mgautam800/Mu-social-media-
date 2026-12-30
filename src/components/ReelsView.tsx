@@ -15,10 +15,13 @@ import {
   Play,
   RotateCcw,
   Disc3,
+  Eye,
+  EyeOff,
+  Ban,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { formatCount, timeAgo } from '../lib/i18n';
-import type { PublicUser, ReelItem } from '../lib/types';
+import type { CommentItem, PublicUser, ReelItem } from '../lib/types';
 import { Avatar, VerifiedIcon, MuImg } from './MediaElements';
 
 export function ReelsView({
@@ -184,12 +187,58 @@ export function ReelsView({
     e.preventDefault();
     if (!currentUser) return onNeedAuth();
     if (!commentText.trim()) return;
-    await apiRequest(`/api/reels/${item.id}/comments`, {
-      method: 'POST',
-      body: JSON.stringify({ text: commentText.trim() }),
-    });
-    setCommentText('');
-    onRefresh();
+    try {
+      await apiRequest(`/api/reels/${item.id}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ text: commentText.trim() }),
+      });
+      setCommentText('');
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not post comment.');
+    }
+  };
+
+  const toggleHideReelComment = async (item: ReelItem, c: CommentItem) => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      const res = await apiRequest<{ hidden: boolean }>(
+        `/api/reels/${item.id}/comments/${c.id}/hide`,
+        { method: 'PATCH', body: JSON.stringify({ hidden: !c.hidden }) }
+      );
+      onNotify(res.hidden ? 'Comment hidden from viewers.' : 'Comment unhidden.');
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update comment.');
+    }
+  };
+
+  const deleteReelComment = async (item: ReelItem, c: CommentItem) => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      await apiRequest(`/api/reels/${item.id}/comments/${c.id}`, { method: 'DELETE' });
+      onNotify('Comment deleted.');
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not delete comment.');
+    }
+  };
+
+  const blockReelCommenter = async (c: CommentItem) => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      const res = await apiRequest<{ blocked: boolean }>(`/api/users/${c.authorId}/block`, {
+        method: 'POST',
+      });
+      onNotify(
+        res.blocked
+          ? `${c.author?.displayName || 'User'} blocked and removed from your followers.`
+          : `${c.author?.displayName || 'User'} unblocked.`
+      );
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not block user.');
+    }
   };
 
   return (
@@ -440,13 +489,70 @@ export function ReelsView({
                       </button>
                     </div>
                     <div className="flex-1 overflow-y-auto py-3 space-y-3 mu-scrollbar">
-                      {reel.comments.map((c) => (
-                        <div key={c.id} className="text-sm">
-                          <span className="font-semibold mr-2">{c.author?.displayName || 'User'}</span>
-                          <span className="text-white/85">{c.text}</span>
-                          <span className="text-xs text-white/40 ml-2">{timeAgo(c.createdAt)}</span>
-                        </div>
-                      ))}
+                      {reel.comments.map((c) => {
+                        const isOwner = Boolean(currentUser && (currentUser.id === reel.authorId || currentUser.role === 'admin'));
+                        const canDelete = Boolean(isOwner || (currentUser && currentUser.id === c.authorId));
+                        const canBlock = Boolean(currentUser && currentUser.id !== c.authorId);
+                        return (
+                          <div
+                            key={c.id}
+                            className={`flex items-start gap-2.5 p-2 rounded-xl ${
+                              c.hidden ? 'bg-amber-500/15 border border-amber-400/25 opacity-80' : 'bg-white/[0.04]'
+                            }`}
+                          >
+                            <Avatar
+                              user={c.author || { displayName: 'User', avatarUrl: '', accentColor: '#7C3AED', isVerified: false }}
+                              size="xs"
+                            />
+                            <div className="min-w-0 flex-1 text-sm">
+                              <div className="flex items-center flex-wrap gap-1.5 text-xs">
+                                <span className="font-semibold text-white">{c.author?.displayName || 'User'}</span>
+                                <span className="text-white/40">{timeAgo(c.createdAt)}</span>
+                                {c.hidden && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[10px] font-semibold">
+                                    Hidden
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-white/90 break-words mt-0.5">{c.text}</p>
+                              {(isOwner || canDelete || canBlock) && (
+                                <div className="flex items-center gap-3 mt-1.5 text-[11px] font-medium">
+                                  {isOwner && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleHideReelComment(reel, c)}
+                                      className="inline-flex items-center gap-1 text-amber-300 hover:underline"
+                                    >
+                                      {c.hidden ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                      <span>{c.hidden ? 'Unhide' : 'Hide'}</span>
+                                    </button>
+                                  )}
+                                  {canDelete && (
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteReelComment(reel, c)}
+                                      className="inline-flex items-center gap-1 text-rose-400 hover:underline"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>Delete</span>
+                                    </button>
+                                  )}
+                                  {canBlock && (
+                                    <button
+                                      type="button"
+                                      onClick={() => blockReelCommenter(c)}
+                                      className="inline-flex items-center gap-1 text-white/60 hover:text-rose-400 hover:underline"
+                                    >
+                                      <Ban className="w-3 h-3" />
+                                      <span>Block</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                       {reel.comments.length === 0 && (
                         <p className="text-xs text-white/50 text-center py-6">Be the first to comment.</p>
                       )}

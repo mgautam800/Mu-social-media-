@@ -163,6 +163,7 @@ export interface CommentItem {
   text: string;
   parentId: string | null;
   likes: string[];
+  hidden?: boolean;
   createdAt: string;
 }
 
