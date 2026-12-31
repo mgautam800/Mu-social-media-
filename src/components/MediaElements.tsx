@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Film, CheckCircle2 } from 'lucide-react';
+import { resolveMediaUrl } from '../lib/storageService';
 import type { PublicUser } from '../lib/types';
 
 export function MuImg({
@@ -15,7 +16,8 @@ export function MuImg({
 }) {
   const [failed, setFailed] = useState(false);
 
-  if (!src || failed) {
+  const resolvedSrc = resolveMediaUrl(src);
+  if (!resolvedSrc || failed) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-violet-950 via-slate-900 to-cyan-950 text-white/80 p-4 text-center ${className}`}
@@ -28,8 +30,10 @@ export function MuImg({
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
@@ -73,8 +77,10 @@ export function Avatar({
     >
       {user?.avatarUrl && !imgErr ? (
         <img
-          src={user.avatarUrl}
+          src={resolveMediaUrl(user.avatarUrl)}
           alt={user.displayName}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgErr(true)}
           className="w-full h-full object-cover"

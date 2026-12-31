@@ -76,7 +76,14 @@ export function AuthModal({
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [resetToken, setResetToken] = useState('');
+
+  const maxAdultDob = (() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 18);
+    return d.toISOString().slice(0, 10);
+  })();
 
   // Mobile OTP state
   const [mobile, setMobile] = useState('');
@@ -212,17 +219,16 @@ export function AuthModal({
       } else if (mode === 'register') {
         const res = await apiRequest<AuthResult>('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ username, displayName, email, password }),
+          body: JSON.stringify({ username, displayName, email, password, dateOfBirth }),
         });
         setAuthToken(res.token);
         onSuccess(res);
       } else if (mode === 'forgot') {
-        const res = await apiRequest<{ message: string; recoveryToken?: string }>('/api/auth/forgot-password', {
+        const res = await apiRequest<{ message: string }>('/api/auth/forgot-password', {
           method: 'POST',
           body: JSON.stringify({ email }),
         });
-        setInfo(res.recoveryToken ? `${res.message} Token: ${res.recoveryToken}` : res.message);
-        if (res.recoveryToken) setResetToken(res.recoveryToken);
+        setInfo(res.message);
         setMode('reset');
       } else if (mode === 'reset') {
         const res = await apiRequest<{ message: string }>('/api/auth/reset-password', {
@@ -313,16 +319,13 @@ export function AuthModal({
           <div className="flex items-center gap-3">
             <img
               src="/mu-app-icon.jpg"
-              alt="M&U Logo"
+              alt="Me&U Logo"
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-[14px] object-cover shadow-lg shadow-violet-600/25 shrink-0"
+              className="w-11 h-11 rounded-[14px] object-cover shadow-sm shrink-0"
             />
-            <div>
-              <p className="font-display text-2xl font-bold leading-tight tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-                M&amp;U
-              </p>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Me and You</p>
-            </div>
+            <p className="mu-brand-wordmark text-[28px] leading-none">
+              Me<span className="mu-brand-amp">&amp;</span>U
+            </p>
           </div>
           <h2 className="text-lg font-semibold mt-1.5 text-slate-900 dark:text-white">
             {method === 'mobile'
@@ -332,7 +335,7 @@ export function AuthModal({
               : mode === 'login'
                 ? 'Sign in to your account'
                 : mode === 'register'
-                  ? 'Create your M&U account'
+                  ? 'Create your Me&U account'
                   : mode === 'forgot'
                     ? 'Recover your password'
                     : 'Set a new password'}
@@ -453,6 +456,22 @@ export function AuthModal({
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
                     />
                   </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Date of birth <span className="text-rose-500 font-semibold">(18+ only)</span>
+                    </label>
+                    <input
+                      required
+                      type="date"
+                      max={maxAdultDob}
+                      value={dateOfBirth}
+                      onChange={(e) => setDateOfBirth(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                    />
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Me&amp;U accounts are strictly restricted to adults aged 18 and above.
+                    </p>
+                  </div>
                 </>
               )}
 
@@ -546,7 +565,7 @@ export function AuthModal({
                 />
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                Existing users sign in automatically; new numbers create an M&amp;U account.
+                Existing users sign in automatically; new numbers create an Me&amp;U account.
               </p>
             </div>
 
@@ -622,14 +641,14 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => { setMobileStep('phone'); setPreviewOtp(null); setError(''); setInfo(''); }}
-                className="text-slate-500 hover:text-violet-500"
+                className="text-slate-500 hover:opacity-80"
               >
                 Change number
               </button>
               <button
                 type="button"
                 onClick={() => requestMobileOtp()}
-                className="text-violet-500 inline-flex items-center gap-1 hover:underline"
+                className="mu-accent-text inline-flex items-center gap-1 hover:underline"
               >
                 <RefreshCw className="w-3 h-3" /> Resend OTP
               </button>
@@ -639,18 +658,18 @@ export function AuthModal({
 
         <div className="mt-4 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           {method === 'password' && mode === 'login' ? (
-            <button type="button" onClick={() => setMode('forgot')} className="hover:text-violet-500">
+            <button type="button" onClick={() => setMode('forgot')} className="hover:opacity-80">
               Forgot password?
             </button>
           ) : method === 'password' ? (
-            <button type="button" onClick={() => setMode('login')} className="hover:text-violet-500">
+            <button type="button" onClick={() => setMode('login')} className="hover:opacity-80">
               Back to Sign In
             </button>
           ) : (
             <span>Protected by scrypt hashing</span>
           )}
           {onOpenPrivacy && (
-            <button type="button" onClick={onOpenPrivacy} className="hover:text-violet-500 underline underline-offset-2">
+            <button type="button" onClick={onOpenPrivacy} className="hover:opacity-80 underline underline-offset-2">
               Privacy Policy
             </button>
           )}

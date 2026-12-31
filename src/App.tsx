@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Home,
   Clapperboard,
@@ -23,9 +23,15 @@ import {
   Trash2,
   Ban,
   Send,
+  ShieldAlert,
+  Music,
+  Pause,
 } from 'lucide-react';
 import { apiRequest, getAdminToken, getAuthToken, getWebSocketUrl, setAdminToken, setAuthToken } from './lib/api';
+import { getAppCheckState } from './lib/appCheck';
+import { allowThrottledAction } from './lib/resilience';
 import { formatCount, formatDuration, t, timeAgo } from './lib/i18n';
+import { applyMuTheme, loadSavedAppearance } from './lib/themes';
 import type {
   AppTab,
   CommentItem,
@@ -38,20 +44,39 @@ import type {
   VideoItem,
 } from './lib/types';
 import { Avatar, VerifiedIcon, MuImg } from './components/MediaElements';
+import { NetworkBanner } from './components/NetworkBanner';
 import { AuthModal } from './components/AuthModal';
 import { StoryViewer } from './components/StoryViewer';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { ReelsView } from './components/ReelsView';
-import { CreateStudioView } from './components/CreateStudioView';
-import { MessagesCallView } from './components/MessagesCallView';
-import { LiveStreamView } from './components/LiveStreamView';
-import { LibraryStudioView } from './components/LibraryStudioView';
-import { ProfileSettingsView } from './components/ProfileSettingsView';
-import { AdminConsoleView } from './components/AdminConsoleView';
+import { FollowListModal } from './components/FollowListModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 
+// Code-split heavy views so initial load stays fast on low-end Android phones
+const CreateStudioView = lazy(() =>
+  import('./components/CreateStudioView').then((m) => ({ default: m.CreateStudioView }))
+);
+const MessagesCallView = lazy(() =>
+  import('./components/MessagesCallView').then((m) => ({ default: m.MessagesCallView }))
+);
+const LiveStreamView = lazy(() =>
+  import('./components/LiveStreamView').then((m) => ({ default: m.LiveStreamView }))
+);
+const LibraryStudioView = lazy(() =>
+  import('./components/LibraryStudioView').then((m) => ({ default: m.LibraryStudioView }))
+);
+const ProfileSettingsView = lazy(() =>
+  import('./components/ProfileSettingsView').then((m) => ({ default: m.ProfileSettingsView }))
+);
+const AdminConsoleView = lazy(() =>
+  import('./components/AdminConsoleView').then((m) => ({ default: m.AdminConsoleView }))
+);
+
+const initialAppearance = loadSavedAppearance();
 const DEFAULT_SETTINGS: UserSettings = {
-  theme: 'dark',
+  theme: initialAppearance.mode,
+  themePreset: initialAppearance.preset,
+  customAccentColor: initialAppearance.customAccent,
   language: 'en',
   isPrivate: false,
   dataSaver: false,
@@ -73,6 +98,8 @@ export default function App() {
   const [showAuth, setShowAuth] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [toast, setToast] = useState('');
+  const [connectionIssue, setConnectionIssue] = useState<string | null>(null);
+  const appCheckState = getAppCheckState();
 
   // Feed data
   const [users, setUsers] = useState<PublicUser[]>([]);
@@ -96,9 +123,34 @@ export default function App() {
   // Active Modals
   const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
   const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null);
+  const [followModalTarget, setFollowModalTarget] = useState<PublicUser | null>(null);
+  const [reelInitialFilter, setReelInitialFilter] = useState<'foryou' | 'drafts'>('foryou');
+  const [reelResetSignal, setReelResetSignal] = useState(0);
 
   // Real-time WebSocket state
   const wsRef = useRef<WebSocket | null>(null);
+  const postAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingPostSongId, setPlayingPostSongId] = useState<string | null>(null);
+  useEffect(() => {
+    return () => {
+      postAudioRef.current?.pause();
+      postAudioRef.current = null;
+    };
+  }, []);
+  const togglePostSong = (postId: string, previewUrl: string) => {
+    if (playingPostSongId === postId) {
+      postAudioRef.current?.pause();
+      setPlayingPostSongId(null);
+      return;
+    }
+    postAudioRef.current?.pause();
+    const audio = new Audio(previewUrl);
+    postAudioRef.current = audio;
+    audio.onended = () => setPlayingPostSongId(null);
+    audio.onerror = () => setPlayingPostSongId(null);
+    audio.play().catch(() => setPlayingPostSongId(null));
+    setPlayingPostSongId(postId);
+  };
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const [lastWsEvent, setLastWsEvent] = useState<{ type: string; [key: string]: unknown } | null>(null);
   const [incomingCallBanner, setIncomingCallBanner] = useState<{
@@ -119,15 +171,15 @@ export default function App() {
     }, 2800);
   }, []);
 
-  // Sync Tailwind v4 class-based dark mode & accessibility preferences
+  // Sync Light/Dark mode, user theme preset/custom color & accessibility preferences
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('dark', settings.theme === 'dark');
+    applyMuTheme(settings.theme, settings.themePreset || 'emerald', settings.customAccentColor);
     root.classList.toggle('mu-high-contrast', Boolean(settings.accessibility?.highContrast));
     root.classList.toggle('mu-reduced-motion', Boolean(settings.accessibility?.reducedMotion));
     const fs = settings.accessibility?.fontScale || 'md';
     root.style.fontSize = fs === 'sm' ? '14px' : fs === 'lg' ? '18px' : '16px';
-  }, [settings.theme, settings.accessibility]);
+  }, [settings.theme, settings.themePreset, settings.customAccentColor, settings.accessibility]);
 
   const loadFeeds = useCallback(async () => {
     try {
@@ -146,8 +198,9 @@ export default function App() {
       setReels(rRes);
       setStories(sRes);
       setPosts(pRes);
+      setConnectionIssue(null);
     } catch {
-      // handled gracefully
+      setConnectionIssue('Poor connection — could not refresh feed. Retrying when ready.');
     }
   }, [categoryFilter, feedFilter, currentUser]);
 
@@ -160,6 +213,18 @@ export default function App() {
       // ignore
     }
   }, [currentUser]);
+
+  const refreshCurrentUser = useCallback(async () => {
+    if (!getAuthToken()) return;
+    try {
+      const res = await apiRequest<{ user: PublicUser; settings?: UserSettings; emailVerified?: boolean }>('/api/auth/me');
+      if (res.user) setCurrentUser(res.user);
+      if (res.settings) setSettings(res.settings);
+      if (typeof res.emailVerified === 'boolean') setEmailVerified(res.emailVerified);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     loadFeeds();
@@ -278,6 +343,7 @@ export default function App() {
       setShowAuth(true);
       return;
     }
+    if (!allowThrottledAction(`follow:${creatorId}`, 700)) return;
     await apiRequest(`/api/users/${creatorId}/follow`, { method: 'POST' });
     loadFeeds();
   };
@@ -287,6 +353,7 @@ export default function App() {
       setShowAuth(true);
       return;
     }
+    if (!allowThrottledAction(`vote:${postId}`, 700)) return;
     const res = await apiRequest<{ pollOptions: PostItem['pollOptions'] }>(`/api/posts/${postId}/vote`, {
       method: 'POST',
       body: JSON.stringify({ optionId }),
@@ -299,6 +366,7 @@ export default function App() {
       setShowAuth(true);
       return;
     }
+    if (!allowThrottledAction(`like:post:${postId}`, 500)) return;
     await apiRequest(`/api/posts/${postId}/like`, { method: 'POST' });
     loadFeeds();
   };
@@ -364,6 +432,28 @@ export default function App() {
     }
   };
 
+  const deleteFlaggedVideo = async (videoId: string) => {
+    try {
+      const res = await apiRequest<{ unfrozen?: boolean }>(`/api/videos/${videoId}`, { method: 'DELETE' });
+      notify(res.unfrozen ? 'Flagged video removed — your account is now unfrozen!' : 'Video deleted.');
+      loadFeeds();
+      if (res.unfrozen) refreshCurrentUser();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not delete video.');
+    }
+  };
+
+  const deleteFlaggedPost = async (postId: string) => {
+    try {
+      const res = await apiRequest<{ unfrozen?: boolean }>(`/api/posts/${postId}`, { method: 'DELETE' });
+      notify(res.unfrozen ? 'Flagged post removed — your account is now unfrozen!' : 'Post deleted.');
+      loadFeeds();
+      if (res.unfrozen) refreshCurrentUser();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not delete post.');
+    }
+  };
+
   const unreadNotifs = notifications.filter((n) => !n.read).length;
   const lang = settings.language;
 
@@ -392,29 +482,24 @@ export default function App() {
     <div
       className={`min-h-screen transition-colors ${
         settings.theme === 'dark'
-          ? 'bg-[#080712] text-[#F4F3FA] mu-ambient-dark'
-          : 'bg-[#F6F5FA] text-[#11101B] mu-ambient-light'
+          ? 'text-[#F1F5F4] mu-ambient-dark'
+          : 'text-[#0F172A] mu-ambient-light'
       }`}
     >
       {/* Desktop Left Rail */}
-      <aside className="hidden lg:flex fixed inset-y-0 left-0 w-60 flex-col border-r border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-[#0B0919]/80 backdrop-blur-xl px-4 py-5 z-30">
+      <aside className="hidden lg:flex fixed inset-y-0 left-0 w-60 flex-col border-r border-slate-200/90 dark:border-white/[0.08] bg-white/88 dark:bg-[#0B1212]/88 backdrop-blur-xl px-4 py-5 z-30">
         <button
           onClick={() => setTab('home')}
           className="flex items-center gap-3 text-left px-2 mb-6 whitespace-nowrap shrink-0"
         >
           <img
             src="/mu-app-icon.jpg"
-            alt="M&U Logo"
+            alt="Me&U Logo"
             referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-[12px] object-cover shadow-md shadow-violet-600/25 shrink-0"
+            className="w-10 h-10 rounded-[12px] object-cover shadow-sm shrink-0"
           />
-          <span className="min-w-0">
-            <span className="block font-display text-xl font-bold leading-tight tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-              M&amp;U
-            </span>
-            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Me and You
-            </span>
+          <span className="mu-brand-wordmark text-[26px] leading-none">
+            Me<span className="mu-brand-amp">&amp;</span>U
           </span>
         </button>
 
@@ -427,8 +512,8 @@ export default function App() {
                 onClick={() => setTab(id)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-gradient-to-r from-violet-600/20 via-fuchsia-600/10 to-cyan-500/10 text-violet-700 dark:text-white border border-violet-500/30'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white border border-transparent'
+                    ? 'mu-accent-soft mu-accent-text font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-white border border-transparent'
                 }`}
               >
                 <Icon className="w-[18px] h-[18px] shrink-0" />
@@ -442,14 +527,14 @@ export default function App() {
           {currentUser ? (
             <button
               onClick={handleLogout}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-semibold transition-colors"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" /> Sign Out
             </button>
           ) : (
             <button
               onClick={() => setShowAuth(true)}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-600 text-white text-xs font-semibold transition-opacity hover:opacity-95"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl mu-accent-bg text-xs font-semibold transition-colors"
             >
               <LogIn className="w-3.5 h-3.5" /> {t(lang, 'signIn')}
             </button>
@@ -458,7 +543,7 @@ export default function App() {
             <button
               onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
               className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300"
-              aria-label="Toggle theme"
+              aria-label="Toggle light or dark mode"
             >
               {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -471,7 +556,7 @@ export default function App() {
           </div>
           <button
             onClick={() => setShowPrivacy(true)}
-            className="w-full text-left text-[11px] text-slate-500 dark:text-slate-400 hover:text-violet-500 transition-colors"
+            className="w-full text-left text-[11px] text-slate-500 dark:text-slate-400 hover:underline transition-colors"
           >
             {settings.language === 'hi' ? 'गोपनीयता नीति (Privacy)' : 'Privacy Policy'}
           </button>
@@ -480,20 +565,20 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="lg:pl-60 flex flex-col min-h-screen">
-        {/* Clean Top Bar (3 zones: brand/title, search, primary action) */}
-        <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#080712]/80 backdrop-blur-xl">
+        {/* Clean Top Bar */}
+        <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/88 dark:bg-[#0A1010]/88 backdrop-blur-xl">
           <button
             onClick={() => setTab('home')}
             className="lg:hidden flex items-center gap-2 whitespace-nowrap shrink-0"
           >
             <img
               src="/mu-app-icon.jpg"
-              alt="M&U Logo"
+              alt="Me&U Logo"
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-[10px] object-cover shadow-sm shrink-0"
             />
-            <span className="font-display text-lg font-bold tracking-tight bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-              M&amp;U
+            <span className="mu-brand-wordmark text-xl leading-none">
+              Me<span className="mu-brand-amp">&amp;</span>U
             </span>
           </button>
 
@@ -503,7 +588,7 @@ export default function App() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t(lang, 'searchPlaceholder')}
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-transparent focus:border-violet-500/50 text-sm text-slate-900 dark:text-white placeholder:text-slate-500"
+              className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] border border-slate-200/70 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder:text-slate-500"
             />
             {searchResults && (
               <div className="absolute left-0 right-0 top-11 rounded-2xl bg-white dark:bg-[#120F24] border border-slate-200 dark:border-white/10 shadow-2xl p-3 space-y-2 z-40 max-h-80 overflow-y-auto">
@@ -566,7 +651,7 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setShowAuth(true)}
-                className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                className="px-4 py-1.5 rounded-xl mu-accent-bg text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 {t(lang, 'signIn')}
               </button>
@@ -584,7 +669,7 @@ export default function App() {
                   onClick={() => {
                     apiRequest('/api/notifications/read', { method: 'POST' }).then(loadNotifications);
                   }}
-                  className="text-xs text-violet-500"
+                  className="text-xs mu-accent-text"
                 >
                   Mark read
                 </button>
@@ -606,6 +691,52 @@ export default function App() {
 
         {/* Active View */}
         <main className={`flex-1 w-full ${settings.tvTheaterMode ? 'max-w-[1600px]' : 'max-w-7xl'} mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10`}>
+          <NetworkBanner
+            connectionIssue={connectionIssue}
+            appCheckState={appCheckState}
+            onRetry={loadFeeds}
+          />
+          {currentUser?.frozen && (
+            <div className="mb-5 rounded-2xl border border-amber-500/40 bg-amber-500/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-amber-800 dark:text-amber-200">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
+                <div className="text-xs leading-relaxed">
+                  <p className="font-semibold text-sm">Account Temporarily Frozen</p>
+                  <p>
+                    {currentUser.frozenReason ||
+                      'Your account is frozen because an upload triggered our adult/safety shield. Delete the flagged content to automatically unfreeze your account.'}
+                  </p>
+                </div>
+              </div>
+              {currentUser.frozenContentType === 'video' && currentUser.frozenContentId && (
+                <button
+                  type="button"
+                  onClick={() => deleteFlaggedVideo(currentUser.frozenContentId!)}
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Flagged Video
+                </button>
+              )}
+              {currentUser.frozenContentType === 'post' && currentUser.frozenContentId && (
+                <button
+                  type="button"
+                  onClick={() => deleteFlaggedPost(currentUser.frozenContentId!)}
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Flagged Post
+                </button>
+              )}
+              {currentUser.frozenContentType === 'reel' && (
+                <button
+                  type="button"
+                  onClick={() => setTab('reels')}
+                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shrink-0"
+                >
+                  Open Reels to Delete
+                </button>
+              )}
+            </div>
+          )}
           {tab === 'home' && (
             <div className="space-y-8">
               {/* Quick Sub-navigation row for mobile access to Live / Library / Studio / Admin */}
@@ -632,13 +763,13 @@ export default function App() {
                   <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                     {t(lang, 'stories')}
                   </h2>
-                  <button onClick={() => setTab('create')} className="text-xs font-medium text-violet-600 dark:text-cyan-400">
+                  <button onClick={() => setTab('create')} className="text-xs font-medium mu-accent-text">
                     {t(lang, 'addStory')}
                   </button>
                 </div>
                 <div className="flex items-center gap-4 overflow-x-auto no-scrollbar py-1">
                   <button onClick={() => setTab('create')} className="flex flex-col items-center gap-1.5 shrink-0">
-                    <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-violet-600 to-cyan-500 flex items-center justify-center text-white">
+                    <div className="w-16 h-16 rounded-full mu-accent-gradient flex items-center justify-center text-white">
                       <Plus className="w-6 h-6" />
                     </div>
                     <span className="text-xs text-slate-600 dark:text-slate-300 max-w-16 truncate">Your story</span>
@@ -702,24 +833,50 @@ export default function App() {
                   {videos.map((v) => (
                     <article
                       key={v.id}
-                      onClick={() => setActiveVideo(v)}
+                      onClick={() => { if (!v.isAdultFlagged) setActiveVideo(v); }}
                       className="group cursor-pointer rounded-3xl overflow-hidden mu-glass mu-glass-hover"
                     >
                       <div className="relative aspect-video overflow-hidden bg-slate-900">
                         <MuImg
                           src={v.thumbnailUrl}
                           alt={v.title}
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          className={`w-full h-full object-cover transition-transform duration-300 ${
+                            v.isAdultFlagged ? 'blur-2xl scale-110 opacity-45' : 'group-hover:scale-[1.03]'
+                          }`}
                           fallbackLabel={v.title}
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <div className="w-12 h-12 rounded-full bg-white/25 backdrop-blur-md flex items-center justify-center text-white">
-                            <Play className="w-5 h-5 fill-white ml-0.5" />
+                        {v.isAdultFlagged ? (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute inset-0 bg-black/70 backdrop-blur-xl flex flex-col items-center justify-center p-4 text-center text-white gap-2"
+                          >
+                            <ShieldAlert className="w-7 h-7 text-rose-400" />
+                            <p className="text-xs font-semibold">Flagged by Me&amp;U Safety</p>
+                            <p className="text-[11px] text-white/75 line-clamp-2">
+                              {v.moderationReason || 'Blurred/blocked for sensitive content.'}
+                            </p>
+                            {currentUser && (currentUser.id === v.authorId || currentUser.role === 'admin') && (
+                              <button
+                                type="button"
+                                onClick={() => deleteFlaggedVideo(v.id)}
+                                className="mt-1 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" /> Delete to Unfreeze
+                              </button>
+                            )}
                           </div>
-                        </div>
-                        <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/75 text-white text-[11px] font-mono-num">
-                          {formatDuration(v.durationSec)}
-                        </span>
+                        ) : (
+                          <>
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                              <div className="w-12 h-12 rounded-full bg-white/25 backdrop-blur-md flex items-center justify-center text-white">
+                                <Play className="w-5 h-5 fill-white ml-0.5" />
+                              </div>
+                            </div>
+                            <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/75 text-white text-[11px] font-mono-num">
+                              {formatDuration(v.durationSec)}
+                            </span>
+                          </>
+                        )}
                       </div>
                       <div className="p-4 flex gap-3">
                         <Avatar user={v.author} size="sm" />
@@ -751,7 +908,7 @@ export default function App() {
                   <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
                     {t(lang, 'recommendedReels')}
                   </h2>
-                  <button onClick={() => setTab('reels')} className="text-xs font-medium text-violet-600 dark:text-cyan-400">
+                  <button onClick={() => setTab('reels')} className="text-xs font-medium mu-accent-text">
                     Open Reels
                   </button>
                 </div>
@@ -765,14 +922,23 @@ export default function App() {
                       <MuImg
                         src={r.coverUrl}
                         alt={r.caption}
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                        className={`w-full h-full object-cover transition-transform duration-300 ${
+                          r.isAdultFlagged ? 'blur-2xl scale-110 opacity-45' : 'group-hover:scale-[1.03]'
+                        }`}
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent p-3 flex flex-col justify-end text-white">
-                        <p className="text-xs font-medium line-clamp-2">{r.caption}</p>
-                        <p className="text-[11px] text-white/75 font-mono-num mt-1">
-                          {formatCount(r.views)} views · {r.likes.length} likes
-                        </p>
-                      </div>
+                      {r.isAdultFlagged ? (
+                        <div className="absolute inset-0 bg-black/70 backdrop-blur-xl flex flex-col items-center justify-center p-3 text-center text-white gap-1.5">
+                          <ShieldAlert className="w-6 h-6 text-rose-400" />
+                          <p className="text-[11px] font-semibold">Flagged by Safety</p>
+                        </div>
+                      ) : (
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent p-3 flex flex-col justify-end text-white">
+                          <p className="text-xs font-medium line-clamp-2">{r.caption}</p>
+                          <p className="text-[11px] text-white/75 font-mono-num mt-1">
+                            {formatCount(r.views)} views · {r.likes.length} likes
+                          </p>
+                        </div>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -787,24 +953,28 @@ export default function App() {
                   <div className="divide-y divide-slate-200/70 dark:divide-white/[0.08] rounded-3xl mu-glass px-4">
                     {users.slice(0, 4).map((u) => (
                       <div key={u.id} className="py-3.5 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setFollowModalTarget(u)}
+                          className="flex items-center gap-3 min-w-0 text-left group"
+                        >
                           <Avatar user={{ ...u, isOnline: onlineUserIds.has(u.id) }} size="sm" showOnline />
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1 truncate">
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white group-hover:opacity-80 flex items-center gap-1 truncate transition-colors">
                               {u.displayName} {u.isVerified && <VerifiedIcon />}
                             </p>
                             <p className="text-xs text-slate-500 font-mono-num">
                               @{u.username} · {formatCount(u.followersCount)}
                             </p>
                           </div>
-                        </div>
+                        </button>
                         {u.id !== currentUser?.id && (
                           <button
                             onClick={() => toggleFollowCreator(u.id)}
                             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition-colors ${
                               u.isFollowing
                                 ? 'bg-slate-200 dark:bg-white/10 text-slate-800 dark:text-white'
-                                : 'bg-violet-600 text-white hover:bg-violet-500'
+                                : 'mu-accent-bg hover:bg-violet-500'
                             }`}
                           >
                             {u.isFollowing ? t(lang, 'following') : t(lang, 'follow')}
@@ -836,9 +1006,66 @@ export default function App() {
                               <p className="text-xs text-slate-500">{timeAgo(p.createdAt)}</p>
                             </div>
                           </div>
-                          <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">{p.text}</p>
-                          {p.imageUrl && (
-                            <MuImg src={p.imageUrl} alt="Community post" className="w-full max-h-72 object-cover rounded-2xl" />
+                          {p.isAdultFlagged ? (
+                            <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 text-center space-y-2">
+                              <ShieldAlert className="w-6 h-6 text-rose-500 mx-auto" />
+                              <p className="text-xs font-semibold text-rose-600 dark:text-rose-300">
+                                Flagged by Me&amp;U Safety
+                              </p>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                {p.moderationReason || 'This post has been blurred/blocked for sensitive content.'}
+                              </p>
+                              {currentUser && (currentUser.id === p.authorId || currentUser.role === 'admin') && (
+                                <button
+                                  type="button"
+                                  onClick={() => deleteFlaggedPost(p.id)}
+                                  className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3 h-3" /> Delete to Unfreeze
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">{p.text}</p>
+                              {p.imageUrl && (
+                                <MuImg src={p.imageUrl} alt="Community post" className="w-full max-h-72 object-cover rounded-2xl" />
+                              )}
+                              {p.musicTrack && (
+                                <button
+                                  type="button"
+                                  onClick={() => togglePostSong(p.id, p.musicTrack!.previewUrl)}
+                                  className="w-full flex items-center gap-2.5 p-2 rounded-2xl bg-violet-500/10 hover:bg-violet-500/15 border border-violet-500/20 text-left transition-colors"
+                                >
+                                  {p.musicTrack.artworkUrl ? (
+                                    <img
+                                      src={p.musicTrack.artworkUrl}
+                                      alt={p.musicTrack.title}
+                                      className="w-9 h-9 rounded-lg object-cover shrink-0"
+                                    />
+                                  ) : (
+                                    <span className="w-9 h-9 rounded-lg bg-violet-600/25 flex items-center justify-center shrink-0">
+                                      <Music className="w-4 h-4 mu-accent-text" />
+                                    </span>
+                                  )}
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                      {p.musicTrack.title}
+                                    </span>
+                                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                      {p.musicTrack.artist}
+                                    </span>
+                                  </span>
+                                  <span className="w-7 h-7 rounded-full mu-accent-bg flex items-center justify-center shrink-0">
+                                    {playingPostSongId === p.id ? (
+                                      <Pause className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                                    )}
+                                  </span>
+                                </button>
+                              )}
+                            </>
                           )}
                           {p.pollOptions.length > 0 && (
                             <div className="space-y-2 pt-1">
@@ -869,7 +1096,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => setOpenPostCommentsId((cur) => (cur === p.id ? null : p.id))}
-                              className="flex items-center gap-1 hover:text-violet-500"
+                              className="flex items-center gap-1 hover:opacity-80"
                             >
                               <MessageCircle className="w-4 h-4" />
                               <span>{p.comments.length} comments</span>
@@ -957,7 +1184,7 @@ export default function App() {
                                 />
                                 <button
                                   type="submit"
-                                  className="px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-medium inline-flex items-center gap-1"
+                                  className="px-3 py-1.5 rounded-xl mu-accent-bg text-xs font-medium inline-flex items-center gap-1"
                                 >
                                   <Send className="w-3 h-3" /> Post
                                 </button>
@@ -980,88 +1207,112 @@ export default function App() {
               onNeedAuth={() => setShowAuth(true)}
               onRefresh={loadFeeds}
               onNotify={notify}
+              onRefreshUser={refreshCurrentUser}
+              initialFilter={reelInitialFilter}
+              resetSignal={reelResetSignal}
             />
           )}
 
-          {tab === 'create' && (
-            <CreateStudioView
-              currentUser={currentUser}
-              onNeedAuth={() => setShowAuth(true)}
-              onCreated={(nextTab) => {
-                loadFeeds();
-                setTab(nextTab);
-              }}
-              onNotify={notify}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="rounded-3xl p-10 mu-glass text-center text-xs text-slate-400">
+                Loading module...
+              </div>
+            }
+          >
+            {tab === 'create' && (
+              <CreateStudioView
+                currentUser={currentUser}
+                onNeedAuth={() => setShowAuth(true)}
+                onCreated={(payload) => {
+                  if (payload.video) {
+                    setCategoryFilter('All');
+                    setFeedFilter('all');
+                    setVideos((prev) => [payload.video!, ...prev.filter((v) => v.id !== payload.video!.id)]);
+                  }
+                  if (payload.reel) {
+                    setReels((prev) => [payload.reel!, ...prev.filter((r) => r.id !== payload.reel!.id)]);
+                    setReelInitialFilter(payload.reelFilter || 'foryou');
+                    setReelResetSignal((n) => n + 1);
+                  }
+                  setTab(payload.tab);
+                  loadFeeds();
+                }}
+                onNotify={notify}
+                onRefreshUser={refreshCurrentUser}
+              />
+            )}
 
-          {tab === 'messages' && (
-            <MessagesCallView
-              currentUser={currentUser}
-              users={users}
-              onlineUserIds={onlineUserIds}
-              wsRef={wsRef}
-              lastWsEvent={lastWsEvent}
-              onNeedAuth={() => setShowAuth(true)}
-              onNotify={notify}
-              onClearCallEvent={() =>
-                setLastWsEvent((prev) => (prev?.type === 'call:offer' ? null : prev))
-              }
-            />
-          )}
+            {tab === 'messages' && (
+              <MessagesCallView
+                currentUser={currentUser}
+                users={users}
+                onlineUserIds={onlineUserIds}
+                wsRef={wsRef}
+                lastWsEvent={lastWsEvent}
+                onNeedAuth={() => setShowAuth(true)}
+                onNotify={notify}
+                onClearCallEvent={() =>
+                  setLastWsEvent((prev) => (prev?.type === 'call:offer' ? null : prev))
+                }
+              />
+            )}
 
-          {tab === 'live' && (
-            <LiveStreamView
-              currentUser={currentUser}
-              wsRef={wsRef}
-              lastWsEvent={lastWsEvent}
-              onNeedAuth={() => setShowAuth(true)}
-              onNotify={notify}
-            />
-          )}
+            {tab === 'live' && (
+              <LiveStreamView
+                currentUser={currentUser}
+                wsRef={wsRef}
+                lastWsEvent={lastWsEvent}
+                onNeedAuth={() => setShowAuth(true)}
+                onNotify={notify}
+              />
+            )}
 
-          {(tab === 'library' || tab === 'studio') && (
-            <LibraryStudioView
-              mode={tab}
-              currentUser={currentUser}
-              onNeedAuth={() => setShowAuth(true)}
-              onOpenVideo={setActiveVideo}
-              onNotify={notify}
-            />
-          )}
+            {(tab === 'library' || tab === 'studio') && (
+              <LibraryStudioView
+                mode={tab}
+                currentUser={currentUser}
+                onNeedAuth={() => setShowAuth(true)}
+                onOpenVideo={setActiveVideo}
+                onNotify={notify}
+              />
+            )}
 
-          {(tab === 'profile' || tab === 'settings') && (
-            <ProfileSettingsView
-              mode={tab}
-              currentUser={currentUser}
-              users={users}
-              settings={settings}
-              emailVerified={emailVerified}
-              videos={videos}
-              reels={reels}
-              onNeedAuth={() => setShowAuth(true)}
-              onSettingsChange={setSettings}
-              onProfileUpdated={setCurrentUser}
-              onLogout={handleLogout}
-              onNotify={notify}
-              onNavigate={setTab}
-              onOpenVideo={setActiveVideo}
-              onRefresh={loadFeeds}
-              onOpenPrivacy={() => setShowPrivacy(true)}
-            />
-          )}
+            {(tab === 'profile' || tab === 'settings') && (
+              <ProfileSettingsView
+                mode={tab}
+                currentUser={currentUser}
+                users={users}
+                settings={settings}
+                emailVerified={emailVerified}
+                videos={videos}
+                reels={reels}
+                onNeedAuth={() => setShowAuth(true)}
+                onSettingsChange={setSettings}
+                onProfileUpdated={setCurrentUser}
+                onLogout={handleLogout}
+                onNotify={notify}
+                onNavigate={setTab}
+                onOpenVideo={setActiveVideo}
+                onRefresh={loadFeeds}
+                onOpenPrivacy={() => setShowPrivacy(true)}
+              />
+            )}
 
-          {tab === 'admin' && (
-            <AdminConsoleView
-              onNotify={notify}
-              onBackToSettings={() => setTab('settings')}
-            />
-          )}
+            {tab === 'admin' && (
+              <AdminConsoleView
+                onNotify={notify}
+                onBackToSettings={() => setTab('settings')}
+                wsRef={wsRef}
+                lastWsEvent={lastWsEvent}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
       {/* Fixed 5-Tab Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 px-2 grid grid-cols-5 items-center border-t border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0B0919]/92 backdrop-blur-xl">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 px-2 grid grid-cols-5 items-center border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B1212]/95 backdrop-blur-xl">
         {mobileBottomNav.map(({ id, label, icon: Icon }) => {
           const active = tab === id;
           const isCreate = id === 'create';
@@ -1073,13 +1324,13 @@ export default function App() {
               aria-label={label}
             >
               {isCreate ? (
-                <span className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-600 via-pink-500 to-cyan-500 text-white flex items-center justify-center shadow-lg">
+                <span className="w-10 h-10 rounded-2xl mu-accent-gradient flex items-center justify-center shadow-md">
                   <Icon className="w-5 h-5" />
                 </span>
               ) : (
                 <>
-                  <Icon className={`w-5 h-5 ${active ? 'text-violet-600 dark:text-cyan-400' : 'text-slate-500 dark:text-slate-400'}`} />
-                  <span className={`text-[10px] font-medium ${active ? 'text-violet-600 dark:text-cyan-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                  <Icon className={`w-5 h-5 ${active ? 'mu-accent-text' : 'text-slate-500 dark:text-slate-400'}`} />
+                  <span className={`text-[10px] font-medium ${active ? 'mu-accent-text font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
                     {label}
                   </span>
                 </>
@@ -1194,6 +1445,20 @@ export default function App() {
         <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-2xl">
           {toast}
         </div>
+      )}
+      {followModalTarget && (
+        <FollowListModal
+          targetUser={followModalTarget}
+          initialTab="followers"
+          currentUser={currentUser}
+          onClose={() => setFollowModalTarget(null)}
+          onNeedAuth={() => setShowAuth(true)}
+          onNotify={notify}
+          onChanged={() => {
+            loadFeeds();
+            refreshCurrentUser();
+          }}
+        />
       )}
     </div>
   );

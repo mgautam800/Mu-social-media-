@@ -64,9 +64,9 @@ export function LibraryStudioView({
   if (!currentUser) {
     return (
       <div className="rounded-3xl p-10 text-center bg-white/80 dark:bg-white/[0.045] border border-slate-200 dark:border-white/10 space-y-4">
-        {mode === 'library' ? <ListVideo className="w-10 h-10 mx-auto text-violet-500" /> : <BarChart3 className="w-10 h-10 mx-auto text-cyan-500" />}
+        {mode === 'library' ? <ListVideo className="w-10 h-10 mx-auto mu-accent-text" /> : <BarChart3 className="w-10 h-10 mx-auto text-cyan-500" />}
         <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-          {mode === 'library' ? 'Your Library & Watch History' : 'M&U Creator Studio'}
+          {mode === 'library' ? 'Your Library & Watch History' : 'Me&U Creator Studio'}
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">
           {mode === 'library'
@@ -75,7 +75,7 @@ export function LibraryStudioView({
         </p>
         <button
           onClick={onNeedAuth}
-          className="px-6 py-3 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white text-sm font-semibold"
+          className="px-6 py-3 rounded-xl mu-accent-gradient text-sm font-semibold"
         >
           Sign In / Register
         </button>
@@ -120,7 +120,7 @@ export function LibraryStudioView({
         {/* Watch History */}
         <section className="space-y-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-            <Clock className="w-4 h-4 text-violet-500" /> Watch History ({library?.watchHistory.length || 0})
+            <Clock className="w-4 h-4 mu-accent-text" /> Watch History ({library?.watchHistory.length || 0})
           </h2>
           {library && library.watchHistory.length > 0 ? (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -189,7 +189,7 @@ export function LibraryStudioView({
         <div className="grid lg:grid-cols-2 gap-6">
           <section className="rounded-3xl p-5 bg-white/80 dark:bg-white/[0.045] border border-slate-200 dark:border-white/10 space-y-4">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-              <ListVideo className="w-4 h-4 text-violet-500" /> Playlists
+              <ListVideo className="w-4 h-4 mu-accent-text" /> Playlists
             </h2>
             <form onSubmit={createPlaylist} className="flex gap-2">
               <input
@@ -198,15 +198,30 @@ export function LibraryStudioView({
                 placeholder="New playlist title..."
                 className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-white/5 text-sm text-slate-900 dark:text-white"
               />
-              <button type="submit" className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-medium flex items-center gap-1">
+              <button type="submit" className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-medium flex items-center gap-1">
                 <Plus className="w-4 h-4" /> Create
               </button>
             </form>
             <div className="space-y-2">
               {library?.playlists.map((pl) => (
-                <div key={pl.id} className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-white/10 last:border-0 text-sm">
-                  <span className="font-medium text-slate-900 dark:text-white">{pl.title}</span>
-                  <span className="text-xs font-mono-num text-slate-500">{pl.videoIds.length} videos</span>
+                <div key={pl.id} className="flex items-center justify-between gap-2 py-2 border-b border-slate-200 dark:border-white/10 last:border-0 text-sm">
+                  <div className="min-w-0">
+                    <span className="font-medium text-slate-900 dark:text-white truncate block">{pl.title}</span>
+                    <span className="text-xs font-mono-num text-slate-500">{pl.videoIds.length} videos</span>
+                  </div>
+                  {(pl.ownerId === currentUser.id || currentUser.role === 'admin') && (
+                    <button
+                      onClick={async () => {
+                        await apiRequest(`/api/playlists/${pl.id}`, { method: 'DELETE' });
+                        onNotify('Playlist deleted');
+                        loadLibrary();
+                      }}
+                      className="p-2 rounded-lg hover:bg-rose-500/15 text-rose-500"
+                      aria-label={`Delete playlist ${pl.title}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -275,7 +290,7 @@ export function LibraryStudioView({
               type="checkbox"
               checked={monetized}
               onChange={(e) => setMonetized(e.target.checked)}
-              className="accent-violet-600 w-4 h-4"
+              className="accent-[var(--mu-accent)] w-4 h-4"
             />
           </label>
           <div>
@@ -291,7 +306,7 @@ export function LibraryStudioView({
           </div>
           <button
             onClick={saveMonetization}
-            className="px-5 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-medium"
+            className="px-5 py-2.5 rounded-xl mu-accent-bg text-sm font-medium"
           >
             Save Studio Settings
           </button>

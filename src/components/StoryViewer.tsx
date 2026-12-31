@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { X, Send, Eye, ChevronLeft, ChevronRight, Lock, Users, Globe } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { X, Send, Eye, ChevronLeft, ChevronRight, Lock, Users, Globe, Trash2, ShieldAlert, Music2, Play, Pause } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { timeAgo } from '../lib/i18n';
 import type { StoryItem, PublicUser } from '../lib/types';
@@ -24,12 +24,44 @@ export function StoryViewer({
   const [reply, setReply] = useState('');
   const [showViewers, setShowViewers] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const musicRef = useRef<HTMLAudioElement | null>(null);
   const story = stories[idx];
 
   useEffect(() => {
+    if (musicRef.current) {
+      musicRef.current.pause();
+      musicRef.current.src = '';
+    }
+    setMusicPlaying(false);
     if (!story || !currentUser) return;
     apiRequest(`/api/stories/${story.id}/view`, { method: 'POST' }).catch(() => {});
   }, [story, currentUser]);
+
+  useEffect(() => {
+    return () => {
+      if (musicRef.current) {
+        musicRef.current.pause();
+        musicRef.current.src = '';
+      }
+    };
+  }, []);
+
+  const toggleStoryMusic = () => {
+    const url = story?.musicTrack?.previewUrl;
+    if (!url) return;
+    if (!musicRef.current) musicRef.current = new Audio();
+    const audio = musicRef.current;
+    if (musicPlaying) {
+      audio.pause();
+      setMusicPlaying(false);
+    } else {
+      audio.src = url;
+      audio.loop = true;
+      audio.play().catch(() => setMusicPlaying(false));
+      setMusicPlaying(true);
+    }
+  };
 
   if (!story) return null;
 
@@ -64,16 +96,45 @@ export function StoryViewer({
     onUpdated();
   };
 
+  const deleteStory = async () => {
+    if (!currentUser) return onNeedAuth();
+    try {
+      await apiRequest(`/api/stories/${story.id}`, { method: 'DELETE' });
+      onUpdated();
+      onClose();
+    } catch {
+      setFeedback('Could not delete story');
+    }
+  };
+
+  const canDelete = Boolean(
+    currentUser && (currentUser.id === story.authorId || currentUser.role === 'admin')
+  );
+  const isBlurred = Boolean(story.isAdultFlagged || story.moderationStatus === 'blurred' || story.moderationStatus === 'blocked');
+
   return (
     <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-0 sm:p-6">
       <div className="relative w-full h-full sm:max-w-md sm:h-[88vh] sm:rounded-3xl overflow-hidden bg-[#0E0B1E] flex flex-col">
         {/* Background */}
         {story.mediaUrl ? (
-          <MuImg src={story.mediaUrl} alt={story.caption} className="absolute inset-0 w-full h-full object-cover" />
+          <MuImg
+            src={story.mediaUrl}
+            alt={story.caption}
+            className={`absolute inset-0 w-full h-full object-cover ${isBlurred ? 'blur-2xl scale-105' : ''}`}
+          />
         ) : (
           <div className="absolute inset-0" style={{ background: story.textBackground }} />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-black/85" />
+        {isBlurred && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 text-center text-white pointer-events-none">
+            <ShieldAlert className="w-10 h-10 text-amber-400 mb-2" />
+            <p className="text-sm font-semibold">Content hidden for safety review</p>
+            <p className="text-xs text-white/75 mt-1">
+              {story.moderationReason || 'This story was flagged by Me&U safety screening.'}
+            </p>
+          </div>
+        )}
 
         {/* Progress bars */}
         <div className="relative z-10 flex gap-1.5 px-4 pt-4">
@@ -101,13 +162,24 @@ export function StoryViewer({
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/15"
-            aria-label="Close story"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            {canDelete && (
+              <button
+                onClick={deleteStory}
+                className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-rose-600/30 text-rose-300"
+                aria-label="Delete story"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/15"
+              aria-label="Close story"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation zones */}
@@ -134,6 +206,21 @@ export function StoryViewer({
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-8 text-center text-white">
           {!story.mediaUrl && (
             <p className="font-display text-2xl font-semibold leading-snug">{story.caption}</p>
+          )}
+          {story.musicTrack?.previewUrl && (
+            <button
+              type="button"
+              onClick={toggleStoryMusic}
+              className="mt-4 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-xs text-white max-w-[260px]"
+            >
+              {musicPlaying ? (
+                <Pause className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              ) : (
+                <Play className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+              )}
+              <Music2 className="w-3.5 h-3.5 text-white/75 shrink-0" />
+              <span className="truncate">{story.musicTrack.title} — {story.musicTrack.artist}</span>
+            </button>
           )}
           {feedback && (
             <span className="mt-4 text-sm font-medium text-white bg-black/60 px-4 py-1.5 rounded-full">

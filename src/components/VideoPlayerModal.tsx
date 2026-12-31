@@ -281,7 +281,7 @@ export function VideoPlayerModal({
                     )
                   }
                   className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-medium ${
-                    subtitleLang ? 'bg-violet-600 text-white' : 'bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300'
+                    subtitleLang ? 'mu-accent-bg' : 'bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <Subtitles className="w-3.5 h-3.5" />
@@ -318,7 +318,7 @@ export function VideoPlayerModal({
                     className={`ml-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                       isFollowing
                         ? 'bg-slate-200 dark:bg-white/10 text-slate-900 dark:text-white'
-                        : 'bg-violet-600 hover:bg-violet-500 text-white'
+                        : 'mu-accent-bg'
                     }`}
                   >
                     {isFollowing ? 'Following' : 'Follow'}
@@ -348,7 +348,7 @@ export function VideoPlayerModal({
                 <button
                   onClick={toggleSave}
                   className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors ${
-                    isSaved ? 'bg-violet-600 text-white' : 'bg-slate-100 dark:bg-white/10 text-slate-800 dark:text-slate-200'
+                    isSaved ? 'mu-accent-bg' : 'bg-slate-100 dark:bg-white/10 text-slate-800 dark:text-slate-200'
                   }`}
                 >
                   <Bookmark className="w-4 h-4" />
@@ -387,7 +387,7 @@ export function VideoPlayerModal({
                   placeholder="Name this 30s highlight clip..."
                   className="flex-1 bg-transparent text-sm px-2 text-slate-900 dark:text-white"
                 />
-                <button type="submit" className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-medium">
+                <button type="submit" className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-medium">
                   Save Clip
                 </button>
               </form>
@@ -410,7 +410,7 @@ export function VideoPlayerModal({
               />
               <button
                 type="submit"
-                className="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium flex items-center gap-1.5"
+                className="px-4 py-2.5 rounded-xl mu-accent-bg text-sm font-medium flex items-center gap-1.5"
               >
                 <Send className="w-4 h-4" />
                 <span>Post</span>

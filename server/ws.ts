@@ -7,6 +7,7 @@ interface ClientSocket {
   ws: WebSocket;
   userId: string | null;
   displayName: string;
+  isAdminSession: boolean;
   liveRoomId: string | null;
   conversationId: string | null;
 }
@@ -37,6 +38,14 @@ export function broadcastToAll(payload: unknown) {
 export function broadcastToUser(userId: string, payload: unknown) {
   for (const client of clients) {
     if (client.userId === userId) {
+      safeSend(client.ws, payload);
+    }
+  }
+}
+
+export function broadcastToAdmins(payload: unknown) {
+  for (const client of clients) {
+    if (client.isAdminSession) {
       safeSend(client.ws, payload);
     }
   }
@@ -97,6 +106,7 @@ export function attachWebSocketServer(server: HttpServer) {
       ws,
       userId: null,
       displayName: 'Guest',
+      isAdminSession: false,
       liveRoomId: null,
       conversationId: null,
     };
@@ -123,14 +133,55 @@ export function attachWebSocketServer(server: HttpServer) {
         if (found) {
           client.userId = found.user.id;
           client.displayName = found.user.displayName;
+          client.isAdminSession = Boolean(found.isAdminSession || found.user.role === 'admin');
           safeSend(ws, {
             type: 'auth:ok',
             userId: found.user.id,
             onlineUserIds: getOnlineUserIds(),
           });
+          // Mark undelivered messages in user's conversations as delivered on reconnect
+          const db = readDb();
+          const myConvIds = new Set(
+            db.conversations.filter((c) => c.participantIds.includes(found.user.id)).map((c) => c.id)
+          );
+          const touchedConvs = new Set<string>();
+          for (const msg of db.messages) {
+            if (myConvIds.has(msg.conversationId) && msg.senderId !== found.user.id) {
+              if (!Array.isArray(msg.deliveredTo)) msg.deliveredTo = [];
+              if (!msg.deliveredTo.includes(found.user.id)) {
+                msg.deliveredTo.push(found.user.id);
+                touchedConvs.add(msg.conversationId);
+              }
+            }
+          }
+          if (touchedConvs.size > 0) {
+            writeDb(db);
+            for (const cid of touchedConvs) {
+              const conv = db.conversations.find((c) => c.id === cid);
+              if (conv) {
+                broadcastToConversation(conv.participantIds, {
+                  type: 'chat:delivered',
+                  conversationId: cid,
+                  userId: found.user.id,
+                });
+              }
+            }
+          }
           broadcastPresence();
         } else {
           safeSend(ws, { type: 'auth:error', error: 'Invalid session token' });
+        }
+        return;
+      }
+
+      if (type === 'admin:auth') {
+        const adminToken = typeof data.token === 'string' ? data.token : null;
+        if (!adminToken) return;
+        const db = readDb();
+        const session = db.sessions.find((s) => s.token === adminToken && s.expiresAt > Date.now());
+        if (session && session.isAdminSession) {
+          client.isAdminSession = true;
+          safeSend(ws, { type: 'admin:auth_ok' });
         }
         return;
       }
@@ -227,6 +278,37 @@ export function attachWebSocketServer(server: HttpServer) {
 
       if (type === 'live:leave') {
         leaveLiveRoom(client);
+        return;
+      }
+
+      // Real WebRTC Host-to-Viewer Live Stream Signaling
+      if (type === 'live:watch' || type === 'live:offer' || type === 'live:answer' || type === 'live:ice') {
+        const liveId = sanitizeText(data.liveId, 80);
+        if (!liveId) return;
+        const db = readDb();
+        const stream = db.liveStreams.find((s) => s.id === liveId && s.status === 'live');
+        if (!stream) return;
+
+        if (type === 'live:watch') {
+          if (!client.userId) return;
+          if (stream.hostId === client.userId) return;
+          broadcastToUser(stream.hostId, {
+            type: 'live:watch',
+            liveId,
+            viewerId: client.userId,
+            viewerName: client.displayName,
+          });
+          return;
+        }
+
+        const targetUserId = sanitizeText(data.targetUserId, 80);
+        if (!targetUserId || !client.userId) return;
+        broadcastToUser(targetUserId, {
+          ...data,
+          liveId,
+          fromUserId: client.userId,
+          fromDisplayName: client.displayName,
+        });
         return;
       }
 

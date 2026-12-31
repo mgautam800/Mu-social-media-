@@ -42,9 +42,9 @@ export function safeEqualStrings(aStr: string, bStr: string): boolean {
 }
 
 export function verifyEnvAdminPassword(candidate: string): boolean {
-  const envPass = process.env.MU_ADMIN_PASSWORD;
-  if (!envPass || !envPass.trim() || !candidate) return false;
-  return safeEqualStrings(candidate, envPass);
+  const envPass = process.env.MU_ADMIN_PASSWORD?.trim();
+  if (!envPass || !candidate) return false;
+  return safeEqualStrings(candidate.trim(), envPass);
 }
 
 export function isValidAdminPin(pin: string): boolean {
@@ -169,6 +169,28 @@ export function resolveSafeUploadPath(category: string, filename: string): strin
   return resolved;
 }
 
+/**
+ * Safely deletes a local uploaded media file referenced by `/api/media/:category/:filename`.
+ * Strictly confined inside UPLOADS_ROOT to prevent path traversal.
+ */
+export function deleteStoredMediaFile(mediaUrl: string | null | undefined): boolean {
+  if (!mediaUrl || typeof mediaUrl !== 'string') return false;
+  const match = /^\/api\/media\/([a-z]+)\/([^/?#]+)$/.exec(mediaUrl.trim());
+  if (!match) return false;
+  const [, category, rawFilename] = match;
+  const resolved = resolveSafeUploadPath(category, decodeURIComponent(rawFilename));
+  if (!resolved) return false;
+  try {
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function toPublicUser(user: UserRecord, viewerId?: string | null): PublicUser {
   return {
     id: user.id,
@@ -188,6 +210,12 @@ export function toPublicUser(user: UserRecord, viewerId?: string | null): Public
     membershipPriceInr: user.membershipPriceInr,
     premiumTier: user.premiumTier,
     suspended: user.suspended,
+    ageVerified18Plus: Boolean(user.ageVerified18Plus),
+    frozen: Boolean(user.frozen),
+    frozenReason: user.frozenReason || null,
+    frozenContentType: user.frozenContentType || null,
+    frozenContentId: user.frozenContentId || null,
+    idVerificationStatus: user.idVerification?.status || 'none',
     createdAt: user.createdAt,
   };
 }

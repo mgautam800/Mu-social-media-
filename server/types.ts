@@ -43,12 +43,42 @@ export interface OrderRecord {
   createdAt: string;
 }
 
+export interface IdVerificationRecord {
+  status: 'none' | 'pending' | 'verified' | 'rejected';
+  docType?: 'aadhaar' | 'pan' | 'passport' | 'voter_id' | 'driving_license';
+  fullName?: string;
+  last4?: string;
+  documentUrl?: string | null;
+  note?: string;
+  submittedAt?: string;
+  reviewedAt?: string | null;
+}
+
+export interface AdminAlertRecord {
+  id: string;
+  severity: 'high' | 'critical';
+  type: 'adult_content' | 'fake_account' | 'bug' | 'complaint' | 'id_verification';
+  userId: string;
+  username: string;
+  displayName: string;
+  contentType?: 'video' | 'reel' | 'post' | 'story';
+  contentId?: string;
+  contentPreview?: string;
+  reason: string;
+  engine?: string;
+  status: 'open' | 'reviewed' | 'resolved';
+  createdAt: string;
+}
+
 export interface SupportTicketRecord {
   id: string;
   userId: string;
+  category?: 'support' | 'bug' | 'complaint';
+  severity?: 'low' | 'medium' | 'high';
   subject: string;
   message: string;
-  status: 'open' | 'resolved';
+  adminReply?: string | null;
+  status: 'open' | 'in_progress' | 'resolved' | 'dismissed';
   createdAt: string;
 }
 
@@ -114,6 +144,14 @@ export interface UserRecord {
   passwordResetToken: string | null;
   passwordResetExpiresAt: number | null;
   suspended: boolean;
+  dateOfBirth?: string | null;
+  ageVerified18Plus?: boolean;
+  frozen?: boolean;
+  frozenReason?: string | null;
+  frozenContentType?: 'video' | 'reel' | 'post' | 'story' | null;
+  frozenContentId?: string | null;
+  frozenAt?: string | null;
+  idVerification?: IdVerificationRecord;
   createdAt: string;
   followers: string[]; // user IDs
   following: string[]; // user IDs
@@ -150,6 +188,12 @@ export interface PublicUser {
   membershipPriceInr: number;
   premiumTier: 'free' | 'plus';
   suspended: boolean;
+  ageVerified18Plus?: boolean;
+  frozen?: boolean;
+  frozenReason?: string | null;
+  frozenContentType?: 'video' | 'reel' | 'post' | 'story' | null;
+  frozenContentId?: string | null;
+  idVerificationStatus?: 'none' | 'pending' | 'verified' | 'rejected';
   createdAt: string;
 }
 
@@ -187,6 +231,26 @@ export interface VideoRecord {
   comments: CommentRecord[];
   copyrightStatus: 'clear' | 'under_review' | 'attributed';
   monetized: boolean;
+  tags?: string[];
+  visibility?: 'public' | 'unlisted' | 'private' | 'scheduled';
+  scheduledAt?: string | null;
+  madeForKids?: boolean;
+  ageRestricted?: boolean;
+  language?: string;
+  commentsMode?: 'all' | 'review' | 'off';
+  allowEmbedding?: boolean;
+  allowDownloads?: boolean;
+  allowRemix?: boolean;
+  location?: string | null;
+  paidPromotion?: boolean;
+  license?: 'standard' | 'creative_commons';
+  playlistId?: string | null;
+  status?: 'published' | 'draft';
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  moderationEngine?: string | null;
+  flaggedAt?: string | null;
   createdAt: string;
 }
 
@@ -201,11 +265,46 @@ export interface ReelRecord {
   trimStartSec: number;
   trimEndSec: number;
   status: 'published' | 'draft';
+  privacy?: 'everyone' | 'followers' | 'close_friends' | 'only_me';
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
+  allowDownload?: boolean;
+  allowRepost?: boolean;
+  hideLikeCount?: boolean;
+  playbackSpeed?: number;
+  filterPreset?: string;
+  overlayText?: string | null;
+  overlayColor?: string | null;
+  location?: string | null;
+  taggedUsers?: string[];
+  scheduledAt?: string | null;
+  originalAudioVolume?: number;
+  muteAudio?: boolean;
   likes: string[];
   saves: string[];
+  reposts?: string[];
+  shares?: number;
   views: number;
   comments: CommentRecord[];
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  moderationEngine?: string | null;
+  flaggedAt?: string | null;
+  musicTrack?: MusicTrack | null;
   createdAt: string;
+}
+
+export interface MusicTrack {
+  trackId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string | null;
+  previewUrl: string;
+  durationSec?: number;
+  category?: string;
 }
 
 export interface StoryRecord {
@@ -220,6 +319,12 @@ export interface StoryRecord {
   viewers: string[];
   reactions: { userId: string; emoji: string; createdAt: string }[];
   replies: { id: string; userId: string; text: string; createdAt: string }[];
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  moderationEngine?: string | null;
+  flaggedAt?: string | null;
+  musicTrack?: MusicTrack | null;
   createdAt: string;
   expiresAt: string;
 }
@@ -241,6 +346,12 @@ export interface PostRecord {
   pollOptions: { id: string; label: string; votes: string[] }[];
   likes: string[];
   comments: CommentRecord[];
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  moderationEngine?: string | null;
+  flaggedAt?: string | null;
+  musicTrack?: MusicTrack | null;
   createdAt: string;
 }
 
@@ -279,6 +390,7 @@ export interface MessageRecord {
   replyToId: string | null;
   forwardedFrom: string | null;
   reactions: { userId: string; emoji: string }[];
+  deliveredTo?: string[];
   readBy: string[];
   editedAt: string | null;
   deleted: boolean;
@@ -290,6 +402,7 @@ export interface ConversationRecord {
   isGroup: boolean;
   name: string;
   participantIds: string[];
+  adminIds?: string[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -307,6 +420,7 @@ export interface LiveStreamRecord {
   likesCount: number;
   comments: { id: string; userId: string; displayName: string; text: string; createdAt: string }[];
   streamProtocol: 'WebRTC / HLS-Ready';
+  recordingUrl?: string | null;
   startedAt: string;
   endedAt: string | null;
 }
@@ -385,6 +499,7 @@ export interface MuDatabase {
   reports: ReportRecord[];
   memberships: MembershipRecord[];
   supportTickets?: SupportTicketRecord[];
+  adminAlerts?: AdminAlertRecord[];
   auditLogs: AuditLogRecord[];
   settings: PlatformSettings;
 }

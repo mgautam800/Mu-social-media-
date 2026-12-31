@@ -22,6 +22,7 @@ import { formatCount, formatDuration } from '../lib/i18n';
 import type { AppTab, HighlightItem, PublicUser, ReelItem, StoryItem, UserSettings, VideoItem } from '../lib/types';
 import { Avatar, VerifiedIcon, MuImg } from './MediaElements';
 import { SettingsActivityHub } from './SettingsActivityHub';
+import { FollowListModal } from './FollowListModal';
 
 export function ProfileSettingsView({
   mode,
@@ -68,6 +69,7 @@ export function ProfileSettingsView({
   const [channelTab, setChannelTab] = useState<'videos' | 'reels' | 'highlights' | 'membership'>('videos');
   const [monetized, setMonetized] = useState(Boolean(currentUser?.monetizationEnabled));
   const [priceInr, setPriceInr] = useState(currentUser?.membershipPriceInr || 99);
+  const [followModalTab, setFollowModalTab] = useState<'followers' | 'following' | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -139,7 +141,7 @@ export function ProfileSettingsView({
           {menuOpen && (
             <div className="absolute right-0 top-12 w-56 rounded-2xl mu-glass-elevated p-2 z-30 text-left space-y-1 mu-enter">
               <button onClick={() => { setMenuOpen(false); onNavigate('studio'); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-800 dark:text-white hover:bg-violet-600/15">
-                <BarChart3 className="w-4 h-4 text-violet-500" /> Creator Channel Studio
+                <BarChart3 className="w-4 h-4 mu-accent-text" /> Creator Channel Studio
               </button>
               <button onClick={() => { setMenuOpen(false); onNavigate('library'); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-800 dark:text-white hover:bg-violet-600/15">
                 <ListVideo className="w-4 h-4 text-cyan-500" /> Watch Library
@@ -147,20 +149,20 @@ export function ProfileSettingsView({
               <button onClick={() => { setMenuOpen(false); onNavigate('settings'); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-800 dark:text-white hover:bg-violet-600/15">
                 <Settings className="w-4 h-4 text-slate-500" /> Settings
               </button>
-              <button onClick={() => { setMenuOpen(false); onNeedAuth(); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-violet-600 dark:text-cyan-400 hover:bg-violet-600/15">
+              <button onClick={() => { setMenuOpen(false); onNeedAuth(); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium mu-accent-text hover:bg-violet-600/15">
                 <LogIn className="w-4 h-4" /> Sign In / Register
               </button>
             </div>
           )}
         </div>
         <Avatar user={{ displayName: 'V', avatarUrl: '', accentColor: '#7C3AED', isVerified: false }} size="xl" />
-        <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">Your M&amp;U Channel</h2>
+        <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">Your Me&amp;U Channel</h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">
           Sign in to launch your video creator channel, upload videos & reels, track studio analytics, and manage highlights.
         </p>
         <button
           onClick={onNeedAuth}
-          className="px-6 py-3 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-600 text-white text-sm font-semibold"
+          className="px-6 py-3 rounded-xl mu-accent-gradient text-sm font-semibold"
         >
           Sign In / Create Account
         </button>
@@ -234,7 +236,7 @@ export function ProfileSettingsView({
                 onClick={() => { setMenuOpen(false); onNavigate('studio'); }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-800 dark:text-white hover:bg-violet-600/15 transition-colors"
               >
-                <BarChart3 className="w-4 h-4 text-violet-500" /> Creator Studio & Analytics
+                <BarChart3 className="w-4 h-4 mu-accent-text" /> Creator Studio & Analytics
               </button>
               <button
                 onClick={() => { setMenuOpen(false); onNavigate('create'); }}
@@ -278,7 +280,7 @@ export function ProfileSettingsView({
                   onClick={() => { setMenuOpen(false); onOpenPrivacy(); }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-800 dark:text-white hover:bg-violet-600/15 transition-colors"
                 >
-                  <Shield className="w-4 h-4 text-emerald-500" /> Privacy Policy (M&amp;U)
+                  <Shield className="w-4 h-4 text-emerald-500" /> Privacy Policy (Me&amp;U)
                 </button>
               )}
               <button
@@ -300,9 +302,21 @@ export function ProfileSettingsView({
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">@{currentUser.username} · Creator Channel</p>
             <p className="text-sm text-slate-700 dark:text-slate-300 mt-2">{currentUser.bio}</p>
-            <div className="flex flex-wrap items-center gap-5 mt-3 text-sm font-mono-num text-slate-600 dark:text-slate-300">
-              <span><strong>{formatCount(currentUser.followersCount)}</strong> followers</span>
-              <span><strong>{formatCount(currentUser.followingCount)}</strong> following</span>
+            <div className="flex flex-wrap items-center gap-4 mt-3 text-sm font-mono-num text-slate-600 dark:text-slate-300">
+              <button
+                type="button"
+                onClick={() => setFollowModalTab('followers')}
+                className="px-2 py-1 -ml-2 rounded-lg hover:bg-violet-500/15 hover:text-violet-600 dark:hover:text-cyan-300 transition-colors"
+              >
+                <strong>{formatCount(currentUser.followersCount)}</strong> followers
+              </button>
+              <button
+                type="button"
+                onClick={() => setFollowModalTab('following')}
+                className="px-2 py-1 rounded-lg hover:bg-violet-500/15 hover:text-violet-600 dark:hover:text-cyan-300 transition-colors"
+              >
+                <strong>{formatCount(currentUser.followingCount)}</strong> following
+              </button>
               <span><strong>{myVideos.length}</strong> videos</span>
               <span><strong>{myReels.length}</strong> reels</span>
             </div>
@@ -347,7 +361,7 @@ export function ProfileSettingsView({
               >
                 Open Studio
               </button>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold">
+              <button type="submit" className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
                 Save Channel
               </button>
             </div>
@@ -367,7 +381,7 @@ export function ProfileSettingsView({
             key={tabItem.id}
             onClick={() => setChannelTab(tabItem.id)}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-              channelTab === tabItem.id ? 'bg-violet-600 text-white' : 'text-slate-600 dark:text-slate-300'
+              channelTab === tabItem.id ? 'mu-accent-bg' : 'text-slate-600 dark:text-slate-300'
             }`}
           >
             {tabItem.label}
@@ -379,9 +393,9 @@ export function ProfileSettingsView({
         <section className="space-y-4">
           {myVideos.length === 0 ? (
             <div className="rounded-3xl p-8 text-center mu-glass space-y-3">
-              <Film className="w-8 h-8 mx-auto text-violet-500 opacity-75" />
+              <Film className="w-8 h-8 mx-auto mu-accent-text opacity-75" />
               <p className="text-sm text-slate-600 dark:text-slate-300">No videos uploaded to your channel yet.</p>
-              <button onClick={() => onNavigate('create')} className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+              <button onClick={() => onNavigate('create')} className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
                 Upload First Video
               </button>
             </div>
@@ -420,7 +434,7 @@ export function ProfileSettingsView({
             <div className="rounded-3xl p-8 text-center mu-glass space-y-3">
               <Clapperboard className="w-8 h-8 mx-auto text-pink-500 opacity-75" />
               <p className="text-sm text-slate-600 dark:text-slate-300">No reels posted on your channel yet.</p>
-              <button onClick={() => onNavigate('create')} className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+              <button onClick={() => onNavigate('create')} className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
                 Create Reel
               </button>
             </div>
@@ -447,7 +461,7 @@ export function ProfileSettingsView({
       {channelTab === 'highlights' && (
         <section className="rounded-3xl p-6 mu-glass space-y-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-            <Archive className="w-4 h-4 text-violet-500" /> Story Archive & Highlights
+            <Archive className="w-4 h-4 mu-accent-text" /> Story Archive & Highlights
           </h2>
           <form onSubmit={createHighlight} className="flex gap-2">
             <input
@@ -456,7 +470,7 @@ export function ProfileSettingsView({
               placeholder="New highlight title..."
               className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-white/5 text-sm text-slate-900 dark:text-white"
             />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+            <button type="submit" className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
               Add Highlight
             </button>
           </form>
@@ -485,7 +499,7 @@ export function ProfileSettingsView({
               type="checkbox"
               checked={monetized}
               onChange={(e) => setMonetized(e.target.checked)}
-              className="accent-violet-600 w-4 h-4"
+              className="accent-[var(--mu-accent)] w-4 h-4"
             />
           </label>
           <div className="flex flex-wrap items-center gap-3">
@@ -498,11 +512,27 @@ export function ProfileSettingsView({
               className="w-40 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/5 text-sm font-mono-num text-slate-900 dark:text-white"
             />
             <span className="text-xs text-slate-500">INR / month supporter tier</span>
-            <button onClick={saveChannelMonetization} className="ml-auto px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+            <button onClick={saveChannelMonetization} className="ml-auto px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
               Save Plan
             </button>
           </div>
         </section>
+      )}
+      {followModalTab && (
+        <FollowListModal
+          targetUser={currentUser}
+          initialTab={followModalTab}
+          currentUser={currentUser}
+          onClose={() => setFollowModalTab(null)}
+          onNeedAuth={onNeedAuth}
+          onNotify={onNotify}
+          onChanged={() => {
+            onRefresh?.();
+            apiRequest<{ user: PublicUser }>('/api/auth/me')
+              .then((res) => { if (res.user) onProfileUpdated(res.user); })
+              .catch(() => {});
+          }}
+        />
       )}
     </div>
   );

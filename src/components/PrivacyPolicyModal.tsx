@@ -16,7 +16,7 @@ export function PrivacyPolicyModal({
     ? [
         {
           title: '1. परिचय',
-          body: 'M&U (Me and You) आपकी गोपनीयता और डेटा सुरक्षा को प्राथमिकता देता है। यह गोपनीयता नीति बताती है कि जब आप हमारे वीडियो, रील्स, स्टोरीज़, मैसेजिंग, कॉलिंग और लाइव स्ट्रीमिंग फ़ीचर्स का उपयोग करते हैं, तो हम कौन-सी जानकारी एकत्र करते हैं, उसका उपयोग कैसे करते हैं, और उसे कैसे सुरक्षित रखते हैं।',
+          body: 'Me&U आपकी गोपनीयता और डेटा सुरक्षा को प्राथमिकता देता है। यह गोपनीयता नीति बताती है कि जब आप हमारे वीडियो, रील्स, स्टोरीज़, मैसेजिंग, कॉलिंग और लाइव स्ट्रीमिंग फ़ीचर्स का उपयोग करते हैं, तो हम कौन-सी जानकारी एकत्र करते हैं, उसका उपयोग कैसे करते हैं, और उसे कैसे सुरक्षित रखते हैं।',
         },
         {
           title: '2. हम कौन-सा डेटा एकत्र करते हैं',
@@ -24,7 +24,7 @@ export function PrivacyPolicyModal({
         },
         {
           title: '3. कैमरा, माइक्रोफ़ोन और मीडिया अनुमतियाँ',
-          body: 'M&U कैमरा, माइक्रोफ़ोन और गैलरी अनुमतियाँ केवल तभी मांगता है जब आप स्वयं वीडियो/रील रिकॉर्ड करते हैं, ऑडियो/वीडियो कॉल करते हैं, लाइव स्ट्रीम शुरू करते हैं, या फ़ाइल चुनते हैं। Android पर हम जहाँ संभव हो सिस्टम फ़ोटो पिकर का उपयोग करते हैं।',
+          body: 'Me&U कैमरा, माइक्रोफ़ोन और गैलरी अनुमतियाँ केवल तभी मांगता है जब आप स्वयं वीडियो/रील रिकॉर्ड करते हैं, ऑडियो/वीडियो कॉल करते हैं, लाइव स्ट्रीम शुरू करते हैं, या फ़ाइल चुनते हैं। Android पर हम जहाँ संभव हो सिस्टम फ़ोटो पिकर का उपयोग करते हैं।',
         },
         {
           title: '4. सुरक्षा उपाय',
@@ -40,7 +40,7 @@ export function PrivacyPolicyModal({
         },
         {
           title: '7. डेटा साझाकरण',
-          body: 'M&U आपका व्यक्तिगत डेटा किसी तीसरे पक्ष को बेचता नहीं है। डेटा केवल आपकी सहमति से, सेवा संचालन के लिए, या कानून द्वारा आवश्यक होने पर ही साझा किया जाता है।',
+          body: 'Me&U आपका व्यक्तिगत डेटा किसी तीसरे पक्ष को बेचता नहीं है। डेटा केवल आपकी सहमति से, सेवा संचालन के लिए, या कानून द्वारा आवश्यक होने पर ही साझा किया जाता है।',
         },
         {
           title: '8. संपर्क और नीति अपडेट',
@@ -50,7 +50,7 @@ export function PrivacyPolicyModal({
     : [
         {
           title: '1. Introduction',
-          body: 'M&U (Me and You) respects your privacy and keeps your data protected. This Privacy Policy explains what information we collect when you use M&U videos, reels, stories, messaging, calling, and live streaming features, how we use it, and how you control it.',
+          body: 'Me&U respects your privacy and keeps your data protected. This Privacy Policy explains what information we collect when you use Me&U videos, reels, stories, messaging, calling, and live streaming features, how we use it, and how you control it.',
         },
         {
           title: '2. Information We Collect',
@@ -58,7 +58,7 @@ export function PrivacyPolicyModal({
         },
         {
           title: '3. Camera, Microphone & Media Permissions',
-          body: 'M&U requests camera, microphone, and media permissions only when needed—such as recording content, placing audio or video calls, hosting a live stream, or selecting files to upload. Where supported on Android, we rely on the system photo picker.',
+          body: 'Me&U requests camera, microphone, and media permissions only when needed—such as recording content, placing audio or video calls, hosting a live stream, or selecting files to upload. Where supported on Android, we rely on the system photo picker.',
         },
         {
           title: '4. Security Safeguards',
@@ -74,11 +74,11 @@ export function PrivacyPolicyModal({
         },
         {
           title: '7. Data Sharing',
-          body: 'M&U does not sell your personal information. Data is only processed to operate core platform features, respond to safety reports, or comply with applicable law.',
+          body: 'Me&U does not sell your personal information. Data is only processed to operate core platform features, respond to safety reports, or comply with applicable law.',
         },
         {
           title: '8. Policy Updates & Support',
-          body: 'We may update this Privacy Policy as new features launch on M&U (Me and You). For privacy requests or concerns, use the in-app reporting tool or contact your platform administrator.',
+          body: 'We may update this Privacy Policy as new features launch on Me&U. For privacy requests or concerns, use the in-app reporting tool or contact your platform administrator.',
         },
       ];
 
@@ -90,7 +90,7 @@ export function PrivacyPolicyModal({
             <ShieldCheck className="w-5 h-5 text-emerald-500 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
-                {isHi ? 'M&U गोपनीयता नीति (Me and You)' : 'M&U Privacy Policy (Me and You)'}
+                {isHi ? 'Me&U गोपनीयता नीति ' : 'Me&U Privacy Policy '}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {isHi ? 'अंतिम अपडेट: दिसंबर 2026' : 'Last updated: December 2026'}
@@ -127,11 +127,11 @@ export function PrivacyPolicyModal({
 
         <div className="px-6 py-3.5 border-t border-slate-200/80 dark:border-white/10 flex items-center justify-between">
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            M&U · Me and You
+            Me&U
           </span>
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold"
+            className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold"
           >
             {isHi ? 'समझ गया / बंद करें' : 'Close'}
           </button>

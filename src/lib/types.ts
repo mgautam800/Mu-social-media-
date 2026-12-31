@@ -50,14 +50,19 @@ export interface OrderItem {
 export interface SupportTicketItem {
   id: string;
   userId: string;
+  category?: 'support' | 'bug' | 'complaint';
+  severity?: 'low' | 'medium' | 'high';
   subject: string;
   message: string;
-  status: 'open' | 'resolved';
+  adminReply?: string | null;
+  status: 'open' | 'in_progress' | 'resolved' | 'dismissed';
   createdAt: string;
 }
 
 export interface UserSettings {
   theme: 'dark' | 'light';
+  themePreset?: 'emerald' | 'ocean' | 'sunset' | 'royal' | 'rose' | 'graphite' | 'custom';
+  customAccentColor?: string;
   language: LanguageCode;
   isPrivate: boolean;
   dataSaver: boolean;
@@ -120,6 +125,12 @@ export interface PublicUser {
   membershipPriceInr: number;
   premiumTier: 'free' | 'plus';
   suspended: boolean;
+  ageVerified18Plus?: boolean;
+  frozen?: boolean;
+  frozenReason?: string | null;
+  frozenContentType?: 'video' | 'reel' | 'post' | null;
+  frozenContentId?: string | null;
+  idVerificationStatus?: 'none' | 'pending' | 'verified' | 'rejected';
   createdAt: string;
 }
 
@@ -184,9 +195,27 @@ export interface VideoItem {
   comments: CommentItem[];
   copyrightStatus: 'clear' | 'under_review' | 'attributed';
   monetized: boolean;
+  tags?: string[];
+  visibility?: 'public' | 'unlisted' | 'private' | 'scheduled';
+  scheduledAt?: string | null;
+  madeForKids?: boolean;
+  ageRestricted?: boolean;
+  language?: string;
+  commentsMode?: 'all' | 'review' | 'off';
+  allowEmbedding?: boolean;
+  allowDownloads?: boolean;
+  allowRemix?: boolean;
+  location?: string | null;
+  paidPromotion?: boolean;
+  license?: 'standard' | 'creative_commons';
+  playlistId?: string | null;
+  status?: 'published' | 'draft';
   isLiked?: boolean;
   isSaved?: boolean;
   isWatchLater?: boolean;
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
   createdAt: string;
 }
 
@@ -202,13 +231,47 @@ export interface ReelItem {
   trimStartSec: number;
   trimEndSec: number;
   status: 'published' | 'draft';
+  privacy?: 'everyone' | 'followers' | 'close_friends' | 'only_me';
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
+  allowDownload?: boolean;
+  allowRepost?: boolean;
+  hideLikeCount?: boolean;
+  playbackSpeed?: number;
+  filterPreset?: string;
+  overlayText?: string | null;
+  overlayColor?: string | null;
+  location?: string | null;
+  taggedUsers?: string[];
+  scheduledAt?: string | null;
+  originalAudioVolume?: number;
+  muteAudio?: boolean;
   likes: string[];
   saves: string[];
+  reposts?: string[];
+  shares?: number;
   views: number;
   comments: CommentItem[];
   isLiked?: boolean;
   isSaved?: boolean;
+  isReposted?: boolean;
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  musicTrack?: MusicTrack | null;
   createdAt: string;
+}
+
+export interface MusicTrack {
+  trackId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string | null;
+  previewUrl: string;
+  durationSec?: number;
+  category?: string;
 }
 
 export interface StoryItem {
@@ -225,6 +288,10 @@ export interface StoryItem {
   reactions: { userId: string; emoji: string; createdAt: string }[];
   replies: { id: string; userId: string; text: string; createdAt: string }[];
   hasViewed?: boolean;
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  musicTrack?: MusicTrack | null;
   createdAt: string;
   expiresAt: string;
 }
@@ -248,6 +315,10 @@ export interface PostItem {
   likes: string[];
   comments: CommentItem[];
   isLiked?: boolean;
+  isAdultFlagged?: boolean;
+  moderationStatus?: 'safe' | 'blurred' | 'blocked';
+  moderationReason?: string | null;
+  musicTrack?: MusicTrack | null;
   createdAt: string;
 }
 
@@ -286,6 +357,7 @@ export interface MessageItem {
   replyToId: string | null;
   forwardedFrom: string | null;
   reactions: { userId: string; emoji: string }[];
+  deliveredTo?: string[];
   readBy: string[];
   editedAt: string | null;
   deleted: boolean;
@@ -297,6 +369,8 @@ export interface ConversationItem {
   isGroup: boolean;
   name: string;
   participantIds: string[];
+  adminIds?: string[];
+  createdBy?: string;
   participants: PublicUser[];
   lastMessage: MessageItem | null;
   unreadCount: number;
@@ -318,6 +392,7 @@ export interface LiveStreamItem {
   likesCount: number;
   comments: { id: string; userId: string; displayName: string; text: string; createdAt: string }[];
   streamProtocol: string;
+  recordingUrl?: string | null;
   startedAt: string;
   endedAt: string | null;
 }

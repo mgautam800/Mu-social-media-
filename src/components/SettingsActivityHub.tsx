@@ -56,9 +56,13 @@ import {
   MessageCircle,
   Clapperboard,
   Plus,
+  Upload,
+  ShieldAlert,
+  Palette,
 } from 'lucide-react';
-import { apiRequest, getAuthToken } from '../lib/api';
+import { apiRequest, getAuthToken, uploadFileWithProgress } from '../lib/api';
 import { formatCount, formatDuration, timeAgo } from '../lib/i18n';
+import { MU_THEME_PRESETS, type MuThemePresetId } from '../lib/themes';
 import type {
   AccountType,
   AppTab,
@@ -229,10 +233,34 @@ export function SettingsActivityHub({
     notifications: typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   });
 
-  // Help ticket state
+  // Help, Bug Report & Customer Complaint ticket state
+  const [ticketCategory, setTicketCategory] = useState<'support' | 'bug' | 'complaint'>('support');
+  const [ticketSeverity, setTicketSeverity] = useState<'low' | 'medium' | 'high'>('medium');
   const [ticketSubject, setTicketSubject] = useState('');
   const [ticketMessage, setTicketMessage] = useState('');
   const [ticketBusy, setTicketBusy] = useState(false);
+
+  // Follower ID Verification state (privacy-safe: stores last 4 chars only)
+  const [idVerifyInfo, setIdVerifyInfo] = useState<{
+    isVerified: boolean;
+    ageVerified18Plus: boolean;
+    idVerification: {
+      status: 'none' | 'pending' | 'verified' | 'rejected';
+      docType?: string;
+      fullName?: string;
+      last4?: string;
+      documentUrl?: string | null;
+      note?: string;
+      submittedAt?: string | null;
+      reviewedAt?: string | null;
+    };
+  } | null>(null);
+  const [idFullName, setIdFullName] = useState('');
+  const [idDocType, setIdDocType] = useState<'aadhaar' | 'pan' | 'passport' | 'voter_id' | 'driving_license'>('aadhaar');
+  const [idLast4, setIdLast4] = useState('');
+  const [idNote, setIdNote] = useState('');
+  const [idDocFile, setIdDocFile] = useState<File | null>(null);
+  const [idBusy, setIdBusy] = useState(false);
 
   // AI chat state (shared for both assistant & support modes)
   const [aiMessages, setAiMessages] = useState<{ role: 'user' | 'ai' | 'error'; text: string }[]>([]);
@@ -293,11 +321,35 @@ export function SettingsActivityHub({
     setRestrictedMode(settings.parentalControls.restrictedMode);
   }, [settings.parentalControls.screenTimeLimitMinutes, settings.parentalControls.restrictedMode]);
 
+  const loadVerification = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const res = await apiRequest<{
+        isVerified: boolean;
+        ageVerified18Plus: boolean;
+        idVerification: {
+          status: 'none' | 'pending' | 'verified' | 'rejected';
+          docType?: string;
+          fullName?: string;
+          last4?: string;
+          documentUrl?: string | null;
+          note?: string;
+          submittedAt?: string | null;
+          reviewedAt?: string | null;
+        };
+      }>('/api/verification/me');
+      setIdVerifyInfo(res);
+    } catch {
+      // ignore
+    }
+  }, [currentUser]);
+
   useEffect(() => {
     if (subPage === 'saved' || subPage === 'activity') loadLibrary();
     if (subPage === 'archive') loadArchive();
     if (subPage === 'device_permissions') checkDevicePermissions();
-  }, [subPage, loadLibrary, loadArchive]);
+    if (subPage === 'profile_status') loadVerification();
+  }, [subPage, loadLibrary, loadArchive, loadVerification]);
 
   const updateSetting = async (patch: Partial<UserSettings>) => {
     const merged: UserSettings = {
@@ -413,8 +465,8 @@ export function SettingsActivityHub({
     );
     onNotify(
       res.subscriptions?.[plan]
-        ? `${plan === 'muOne' ? 'M&U One' : 'M&U Plus'} activated (preview state).`
-        : `${plan === 'muOne' ? 'M&U One' : 'M&U Plus'} cancelled.`
+        ? `${plan === 'muOne' ? 'Me&U One' : 'Me&U Plus'} activated (preview state).`
+        : `${plan === 'muOne' ? 'Me&U One' : 'Me&U Plus'} cancelled.`
     );
   };
 
@@ -487,18 +539,76 @@ export function SettingsActivityHub({
     try {
       const res = await apiRequest<{ ticket: SettingsSummary['supportTickets'][number] }>('/api/support/tickets', {
         method: 'POST',
-        body: JSON.stringify({ subject: ticketSubject.trim(), message: ticketMessage.trim() }),
+        body: JSON.stringify({
+          category: ticketCategory,
+          severity: ticketSeverity,
+          subject: ticketSubject.trim(),
+          message: ticketMessage.trim(),
+        }),
       });
       setSummary((prev) =>
         prev ? { ...prev, supportTickets: [res.ticket, ...prev.supportTickets] } : prev
       );
       setTicketSubject('');
       setTicketMessage('');
-      onNotify('Support ticket submitted.');
+      onNotify(
+        ticketCategory === 'bug'
+          ? 'Bug report submitted to admin.'
+          : ticketCategory === 'complaint'
+            ? 'Customer complaint submitted to admin.'
+            : 'Support ticket submitted.'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to send ticket.');
     } finally {
       setTicketBusy(false);
+    }
+  };
+
+  const submitIdVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return onNeedAuth();
+    const last4Clean = idLast4.replace(/\s+/g, '').slice(-4).toUpperCase();
+    if (!idFullName.trim() || last4Clean.length < 4) {
+      onNotify('Enter your full legal name and last 4 characters of your ID.');
+      return;
+    }
+    setIdBusy(true);
+    try {
+      let documentUrl: string | null = null;
+      if (idDocFile) {
+        const up = await uploadFileWithProgress('avatars', idDocFile, () => {});
+        documentUrl = up.url;
+      }
+      const res = await apiRequest<{
+        idVerification: NonNullable<typeof idVerifyInfo>['idVerification'];
+      }>('/api/verification/request', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: idFullName.trim(),
+          docType: idDocType,
+          last4: last4Clean,
+          documentUrl,
+          note: idNote.trim(),
+        }),
+      });
+      setIdVerifyInfo((prev) =>
+        prev
+          ? { ...prev, idVerification: res.idVerification }
+          : {
+              isVerified: Boolean(currentUser.isVerified),
+              ageVerified18Plus: Boolean(currentUser.ageVerified18Plus),
+              idVerification: res.idVerification,
+            }
+      );
+      setIdDocFile(null);
+      setIdLast4('');
+      setIdNote('');
+      onNotify('ID verification submitted for admin review.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not submit ID verification.');
+    } finally {
+      setIdBusy(false);
     }
   };
 
@@ -542,7 +652,7 @@ export function SettingsActivityHub({
     } catch (err) {
       setter((prev) => [
         ...prev,
-        { role: 'error', text: err instanceof Error ? err.message : 'M&U AI could not respond.' },
+        { role: 'error', text: err instanceof Error ? err.message : 'Me&U AI could not respond.' },
       ]);
     } finally {
       setAiBusy(false);
@@ -603,7 +713,7 @@ export function SettingsActivityHub({
   };
   const otherUsers = users.filter((u) => u.id !== currentUser?.id);
 
-  // Full Settings & Activity sections mirroring all 4 screenshots (branded exclusively to M&U)
+  // Full Settings & Activity sections mirroring all 4 screenshots (branded exclusively to Me&U)
   const sections: SettingsSectionDef[] = useMemo(
     () => [
       {
@@ -611,7 +721,7 @@ export function SettingsActivityHub({
         rows: [
           {
             id: 'mu_account',
-            label: 'M&U Account',
+            label: 'Me&U Account',
             subtitle: 'Password, security, personal details, cross-profile experiences, ad preferences',
             keywords: 'account password security email mobile theme dark light profile ad',
             icon: InfinityIcon,
@@ -620,7 +730,7 @@ export function SettingsActivityHub({
         ],
       },
       {
-        title: 'How you use M&U',
+        title: 'How you use Me&U',
         rows: [
           {
             id: 'saved',
@@ -663,7 +773,7 @@ export function SettingsActivityHub({
           },
           {
             id: 'tablets',
-            label: 'M&U for tablets',
+            label: 'Me&U for tablets',
             value: settings.tabletSplitLayout !== false ? 'Split' : 'Standard',
             keywords: 'ipad tablet layout wide screen',
             icon: Tablet,
@@ -671,7 +781,7 @@ export function SettingsActivityHub({
           },
           {
             id: 'tv',
-            label: 'M&U for TV',
+            label: 'Me&U for TV',
             value: settings.tvTheaterMode ? 'Theater' : 'Off',
             keywords: 'television cast large screen cinema theater',
             icon: Tv,
@@ -684,7 +794,7 @@ export function SettingsActivityHub({
         rows: [
           {
             id: 'sub_one',
-            label: 'M&U One',
+            label: 'Me&U One',
             value: muOneActive ? 'Subscribed' : 'Not subscribed',
             keywords: 'plan membership billing one',
             icon: Sparkles,
@@ -692,7 +802,7 @@ export function SettingsActivityHub({
           },
           {
             id: 'sub_plus',
-            label: 'M&U Plus',
+            label: 'Me&U Plus',
             value: muPlusActive ? 'Subscribed' : 'Not subscribed',
             keywords: 'verified badge premium plus',
             icon: Diamond,
@@ -879,7 +989,7 @@ export function SettingsActivityHub({
           },
           {
             id: 'ai_support',
-            label: 'M&U AI support assistant',
+            label: 'Me&U AI support assistant',
             keywords: 'chatbot help assistant ai',
             icon: Bot,
             accentDot: true,
@@ -911,11 +1021,11 @@ export function SettingsActivityHub({
         ],
       },
       {
-        title: 'Also from M&U',
+        title: 'Also from Me&U',
         rows: [
           {
             id: 'mu_ai',
-            label: 'M&U AI',
+            label: 'Me&U AI',
             subtitle: 'Get answers, caption ideas, and creator advice',
             keywords: 'gemini ai assistant prompt captions',
             icon: Bot,
@@ -941,7 +1051,7 @@ export function SettingsActivityHub({
           },
           {
             id: 'more_mu',
-            label: 'More from M&U',
+            label: 'More from Me&U',
             keywords: 'live library messages reels studio',
             icon: InfinityIcon,
             onClick: () => setSubPage('more_mu'),
@@ -1006,16 +1116,16 @@ export function SettingsActivityHub({
   }, [sections, search]);
 
   const pageTitleMap: Record<Exclude<SubPageId, null>, string> = {
-    mu_account: 'M&U Account',
+    mu_account: 'Me&U Account',
     saved: 'Saved',
     archive: 'Archive',
     activity: 'Your activity',
     notifications: 'Notifications',
     time_management: 'Time management',
-    tablets: 'M&U for tablets',
-    tv: 'M&U for TV',
-    sub_one: 'M&U One',
-    sub_plus: 'M&U Plus',
+    tablets: 'Me&U for tablets',
+    tv: 'Me&U for TV',
+    sub_one: 'Me&U One',
+    sub_plus: 'Me&U Plus',
     sub_all: 'All subscriptions',
     pro_dashboard: 'Professional dashboard',
     profile_type: 'Profile type and tools',
@@ -1036,12 +1146,12 @@ export function SettingsActivityHub({
     supervision: 'Supervision for Teen Accounts',
     orders: 'Orders and payments',
     help: 'Help',
-    ai_support: 'M&U AI support assistant',
+    ai_support: 'Me&U AI support assistant',
     privacy_center: 'Privacy Center',
     profile_status: 'Profile status',
-    about: 'About M&U',
-    mu_ai: 'M&U AI',
-    more_mu: 'More from M&U',
+    about: 'About Me&U',
+    mu_ai: 'Me&U AI',
+    more_mu: 'More from Me&U',
   };
 
   const renderAiChat = (mode: 'assistant' | 'support') => {
@@ -1051,9 +1161,9 @@ export function SettingsActivityHub({
         <div className="rounded-3xl p-5 mu-glass space-y-3 min-h-[260px] flex flex-col">
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70 dark:border-white/10">
             <div className="flex items-center gap-2">
-              <Bot className="w-5 h-5 text-violet-500" />
+              <Bot className="w-5 h-5 mu-accent-text" />
               <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                {mode === 'support' ? 'M&U AI Support' : 'M&U AI Assistant'}
+                {mode === 'support' ? 'Me&U AI Support' : 'Me&U AI Assistant'}
               </span>
             </div>
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1074,7 +1184,7 @@ export function SettingsActivityHub({
                 key={idx}
                 className={`p-3 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap ${
                   m.role === 'user'
-                    ? 'bg-violet-600 text-white ml-8'
+                    ? 'mu-accent-bg ml-8'
                     : m.role === 'error'
                       ? 'bg-rose-500/15 text-rose-500 mr-4'
                       : 'bg-slate-100 dark:bg-white/[0.06] text-slate-900 dark:text-white mr-4'
@@ -1090,7 +1200,7 @@ export function SettingsActivityHub({
             <input
               value={aiInput}
               onChange={(e) => setAiInput(e.target.value)}
-              placeholder={mode === 'support' ? 'Describe your question...' : 'Ask M&U AI...'}
+              placeholder={mode === 'support' ? 'Describe your question...' : 'Ask Me&U AI...'}
               className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-white"
             />
             <button
@@ -1127,22 +1237,69 @@ export function SettingsActivityHub({
         {subPage === 'mu_account' && (
           <div className="space-y-5">
             <section className="rounded-3xl p-5 mu-glass space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Appearance</h2>
-                <div className="flex gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
-                  {(['dark', 'light'] as const).map((th) => (
-                    <button
-                      key={th}
-                      onClick={() => updateSetting({ theme: th })}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize flex items-center gap-1.5 ${
-                        settings.theme === th ? 'bg-violet-600 text-white' : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {th === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-                      {th}
-                    </button>
-                  ))}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Palette className="w-4 h-4 mu-accent-text" /> Appearance &amp; Theme
+                  </h2>
+                  <div className="flex gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+                    {(['light', 'dark'] as const).map((th) => (
+                      <button
+                        key={th}
+                        onClick={() => updateSetting({ theme: th })}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize flex items-center gap-1.5 transition-colors ${
+                          settings.theme === th ? 'mu-accent-bg shadow-sm' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {th === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                        {th}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {MU_THEME_PRESETS.map((preset) => {
+                    const active = (settings.themePreset || 'emerald') === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => updateSetting({ themePreset: preset.id as MuThemePresetId })}
+                        className={`p-2.5 rounded-2xl text-left transition-all border ${
+                          active
+                            ? 'mu-accent-soft font-semibold'
+                            : 'bg-slate-50 dark:bg-white/[0.03] border-slate-200/80 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-5 h-5 rounded-full shrink-0 border border-white/60 shadow-sm"
+                            style={{ background: `linear-gradient(135deg, ${preset.accent}, ${preset.accentSecondary})` }}
+                          />
+                          <span className="text-xs text-slate-900 dark:text-white truncate">{preset.name}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/10 cursor-pointer">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">Custom Theme Color</p>
+                    <p className="text-[11px] text-slate-500">Pick any color for your own Me&amp;U theme</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono-num text-[11px] text-slate-500 uppercase">
+                      {settings.customAccentColor || '#0D9488'}
+                    </span>
+                    <input
+                      type="color"
+                      value={settings.customAccentColor || '#0D9488'}
+                      onChange={(e) => updateSetting({ themePreset: 'custom', customAccentColor: e.target.value })}
+                      className="w-9 h-9 rounded-lg border border-slate-300 dark:border-white/20 cursor-pointer bg-transparent"
+                      aria-label="Choose custom theme color"
+                    />
+                  </div>
+                </label>
               </div>
 
               {currentUser ? (
@@ -1174,19 +1331,19 @@ export function SettingsActivityHub({
                     />
                     <ToggleRow
                       label="Personalized ad preferences"
-                      description="Allow M&U to suggest relevant promotions based on your interests."
+                      description="Allow Me&U to suggest relevant promotions based on your interests."
                       checked={settings.adPersonalization !== false}
                       onChange={(v) => updateSetting({ adPersonalization: v })}
                     />
                   </div>
-                  <button type="submit" className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+                  <button type="submit" className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
                     Save Account Details
                   </button>
                 </form>
               ) : (
                 <button
                   onClick={onNeedAuth}
-                  className="px-5 py-2.5 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+                  className="px-5 py-2.5 rounded-xl mu-accent-bg text-xs font-semibold"
                 >
                   Sign In to manage personal details
                 </button>
@@ -1202,7 +1359,7 @@ export function SettingsActivityHub({
             {!currentUser ? (
               <div className="rounded-3xl p-8 mu-glass text-center space-y-3">
                 <p className="text-sm text-slate-500">Sign in to view your saved videos and reels.</p>
-                <button onClick={onNeedAuth} className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">Sign In</button>
+                <button onClick={onNeedAuth} className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">Sign In</button>
               </div>
             ) : (
               <>
@@ -1265,7 +1422,7 @@ export function SettingsActivityHub({
             {!currentUser ? (
               <div className="text-center py-6 space-y-3">
                 <p className="text-sm text-slate-500">Sign in to access your story archive and highlights.</p>
-                <button onClick={onNeedAuth} className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">Sign In</button>
+                <button onClick={onNeedAuth} className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">Sign In</button>
               </div>
             ) : (
               <>
@@ -1276,7 +1433,7 @@ export function SettingsActivityHub({
                     placeholder="Create highlight from archive..."
                     className="flex-1 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-white"
                   />
-                  <button type="submit" className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold flex items-center gap-1">
+                  <button type="submit" className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-semibold flex items-center gap-1">
                     <Plus className="w-3.5 h-3.5" /> Add
                   </button>
                 </form>
@@ -1354,7 +1511,7 @@ export function SettingsActivityHub({
           <section className="rounded-3xl p-5 mu-glass divide-y divide-slate-200/60 dark:divide-white/[0.06]">
             <ToggleRow
               label="Pause all notifications"
-              description="Temporarily mute M&U push and in-app alerts."
+              description="Temporarily mute Me&U push and in-app alerts."
               checked={!settings.notificationsEnabled}
               onChange={(paused) => updateSetting({ notificationsEnabled: !paused })}
             />
@@ -1391,7 +1548,7 @@ export function SettingsActivityHub({
                   step={15}
                   value={screenTime}
                   onChange={(e) => setScreenTime(Number(e.target.value))}
-                  className="flex-1 accent-violet-600"
+                  className="flex-1 accent-[var(--mu-accent)]"
                 />
                 <span className="font-mono-num text-sm font-semibold text-slate-900 dark:text-white w-16 text-right">
                   {screenTime}m
@@ -1412,7 +1569,7 @@ export function SettingsActivityHub({
                 onChange={(v) => updateSetting({ breakReminders: v })}
               />
             </div>
-            <button onClick={saveParental} className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+            <button onClick={saveParental} className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
               Save Time Limit
             </button>
           </section>
@@ -1421,7 +1578,7 @@ export function SettingsActivityHub({
         {subPage === 'tablets' && (
           <section className="rounded-3xl p-5 mu-glass space-y-3">
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              Optimize M&amp;U for widescreen tablets and foldable devices with split navigation and adaptive grids.
+              Optimize Me&amp;U for widescreen tablets and foldable devices with split navigation and adaptive grids.
             </p>
             <ToggleRow
               label="Split-pane tablet layout"
@@ -1455,17 +1612,17 @@ export function SettingsActivityHub({
               <div className="rounded-3xl p-5 mu-glass flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h3 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-violet-500" /> M&amp;U One
+                    <Sparkles className="w-4 h-4 mu-accent-text" /> Me&amp;U One
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Ad-light viewing, priority uploads &amp; cloud drafts · ₹149/mo</p>
                 </div>
                 <button
                   onClick={() => toggleSubscription('muOne')}
                   className={`px-4 py-2 rounded-xl text-xs font-semibold ${
-                    muOneActive ? 'bg-slate-200 dark:bg-white/10 text-slate-900 dark:text-white' : 'bg-violet-600 text-white'
+                    muOneActive ? 'bg-slate-200 dark:bg-white/10 text-slate-900 dark:text-white' : 'mu-accent-bg'
                   }`}
                 >
-                  {muOneActive ? 'Cancel M&U One' : 'Activate M&U One'}
+                  {muOneActive ? 'Cancel Me&U One' : 'Activate Me&U One'}
                 </button>
               </div>
             )}
@@ -1473,7 +1630,7 @@ export function SettingsActivityHub({
               <div className="rounded-3xl p-5 mu-glass flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h3 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Diamond className="w-4 h-4 text-cyan-500" /> M&amp;U Plus
+                    <Diamond className="w-4 h-4 text-cyan-500" /> Me&amp;U Plus
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">Verified badge eligibility, creator analytics &amp; HD streaming · ₹299/mo</p>
                 </div>
@@ -1483,7 +1640,7 @@ export function SettingsActivityHub({
                     muPlusActive ? 'bg-slate-200 dark:bg-white/10 text-slate-900 dark:text-white' : 'bg-cyan-600 text-white'
                   }`}
                 >
-                  {muPlusActive ? 'Cancel M&U Plus' : 'Activate M&U Plus'}
+                  {muPlusActive ? 'Cancel Me&U Plus' : 'Activate Me&U Plus'}
                 </button>
               </div>
             )}
@@ -1514,7 +1671,7 @@ export function SettingsActivityHub({
             </div>
             <button
               onClick={() => onNavigate('studio')}
-              className="w-full py-3 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold"
+              className="w-full py-3 rounded-2xl mu-accent-bg text-sm font-semibold"
             >
               Open Full Creator Studio
             </button>
@@ -1532,7 +1689,7 @@ export function SettingsActivityHub({
                     onClick={() => switchAccountType(type)}
                     className={`py-2.5 rounded-xl text-xs font-semibold capitalize border transition-colors ${
                       active
-                        ? 'bg-violet-600 text-white border-violet-500'
+                        ? 'mu-accent-bg border-violet-500'
                         : 'bg-slate-100 dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 border-transparent'
                     }`}
                   >
@@ -1558,7 +1715,7 @@ export function SettingsActivityHub({
                   className="w-36 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm font-mono-num text-slate-900 dark:text-white"
                 />
                 <span className="text-xs text-slate-500">INR / month</span>
-                <button onClick={saveChannelMonetization} className="ml-auto px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">
+                <button onClick={saveChannelMonetization} className="ml-auto px-4 py-2 rounded-xl mu-accent-bg text-xs font-semibold">
                   Save
                 </button>
               </div>
@@ -1570,7 +1727,7 @@ export function SettingsActivityHub({
           <section className="rounded-3xl p-5 mu-glass space-y-4">
             <ToggleRow
               label="Personalized promotions"
-              description="Allow interest-based ad preferences on M&U."
+              description="Allow interest-based ad preferences on Me&U."
               checked={settings.adPersonalization !== false}
               onChange={(v) => updateSetting({ adPersonalization: v })}
             />
@@ -1609,7 +1766,7 @@ export function SettingsActivityHub({
               Choose who sees your Close Friends stories ({closeFriendIds.length} selected).
             </p>
             {!currentUser ? (
-              <button onClick={onNeedAuth} className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">Sign In</button>
+              <button onClick={onNeedAuth} className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-semibold">Sign In</button>
             ) : (
               <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
                 {otherUsers.map((u) => {
@@ -1668,7 +1825,7 @@ export function SettingsActivityHub({
               Blocked accounts cannot appear in your feeds ({blockedUserIds.length} blocked).
             </p>
             {!currentUser ? (
-              <button onClick={onNeedAuth} className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold">Sign In</button>
+              <button onClick={onNeedAuth} className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-semibold">Sign In</button>
             ) : (
               <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
                 {otherUsers.map((u) => {
@@ -1709,7 +1866,7 @@ export function SettingsActivityHub({
                     onClick={() => updateSetting({ allowStoryReplies: opt })}
                     className={`py-2 rounded-xl text-xs font-semibold capitalize ${
                       settings.allowStoryReplies === opt
-                        ? 'bg-violet-600 text-white'
+                        ? 'mu-accent-bg'
                         : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300'
                     }`}
                   >
@@ -1771,7 +1928,7 @@ export function SettingsActivityHub({
             ].map(({ label, status, icon: Icon, action }) => (
               <div key={label} className="py-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <Icon className="w-4 h-4 text-violet-500" />
+                  <Icon className="w-4 h-4 mu-accent-text" />
                   <div>
                     <p className="text-sm font-medium text-slate-900 dark:text-white">{label}</p>
                     <p className="text-xs text-slate-500 capitalize">Status: {status}</p>
@@ -1779,7 +1936,7 @@ export function SettingsActivityHub({
                 </div>
                 <button
                   onClick={action}
-                  className="px-3.5 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+                  className="px-3.5 py-1.5 rounded-xl mu-accent-bg text-xs font-semibold"
                 >
                   {status === 'granted' ? 'Recheck' : 'Allow'}
                 </button>
@@ -1841,7 +1998,7 @@ export function SettingsActivityHub({
                     onClick={() => updateSetting({ accessibility: { ...accPrefs, fontScale: sz } })}
                     className={`py-2 rounded-xl text-xs font-semibold ${
                       accPrefs.fontScale === sz
-                        ? 'bg-violet-600 text-white'
+                        ? 'mu-accent-bg'
                         : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300'
                     }`}
                   >
@@ -1865,7 +2022,7 @@ export function SettingsActivityHub({
                   onClick={() => updateSetting({ language: langOpt.id })}
                   className={`py-2.5 rounded-xl text-sm font-semibold ${
                     settings.language === langOpt.id
-                      ? 'bg-violet-600 text-white'
+                      ? 'mu-accent-bg'
                       : 'bg-slate-100 dark:bg-white/[0.06] text-slate-800 dark:text-slate-200'
                   }`}
                 >
@@ -1909,7 +2066,7 @@ export function SettingsActivityHub({
                     onClick={() => updateSetting({ cellularDataMode: m })}
                     className={`py-2 rounded-xl text-xs font-semibold capitalize ${
                       (settings.cellularDataMode || 'standard') === m
-                        ? 'bg-violet-600 text-white'
+                        ? 'mu-accent-bg'
                         : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300'
                     }`}
                   >
@@ -1925,7 +2082,7 @@ export function SettingsActivityHub({
           <section className="rounded-3xl p-5 mu-glass space-y-4">
             <ToggleRow
               label="Save link history"
-              description="Keep a private history of external links opened inside M&U."
+              description="Keep a private history of external links opened inside Me&U."
               checked={Boolean(settings.linkHistoryEnabled)}
               onChange={(v) => updateSetting({ linkHistoryEnabled: v })}
             />
@@ -1994,7 +2151,7 @@ export function SettingsActivityHub({
         {subPage === 'orders' && (
           <section className="rounded-3xl p-5 mu-glass space-y-3">
             {!summary?.orders?.length ? (
-              <p className="text-sm text-slate-500">No orders or receipts yet. Activating M&amp;U One or M&amp;U Plus records a preview receipt here.</p>
+              <p className="text-sm text-slate-500">No orders or receipts yet. Activating Me&amp;U One or Me&amp;U Plus records a preview receipt here.</p>
             ) : (
               <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
                 {summary.orders.map((o) => (
@@ -2014,40 +2171,117 @@ export function SettingsActivityHub({
         {subPage === 'help' && (
           <div className="space-y-4">
             <form onSubmit={submitSupportTicket} className="rounded-3xl p-5 mu-glass space-y-3">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Submit a support request</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Support, Bug Report &amp; Complaint Center
+              </h2>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'support' as const, label: 'Support' },
+                  { id: 'bug' as const, label: 'Bug Report' },
+                  { id: 'complaint' as const, label: 'Complaint' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTicketCategory(opt.id)}
+                    className={`py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      ticketCategory === opt.id
+                        ? opt.id === 'bug'
+                          ? 'bg-amber-500 text-white'
+                          : opt.id === 'complaint'
+                            ? 'bg-rose-600 text-white'
+                            : 'mu-accent-bg'
+                        : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-500 shrink-0">Priority:</span>
+                {(['low', 'medium', 'high'] as const).map((sev) => (
+                  <button
+                    key={sev}
+                    type="button"
+                    onClick={() => setTicketSeverity(sev)}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-semibold capitalize ${
+                      ticketSeverity === sev
+                        ? sev === 'high'
+                          ? 'bg-rose-500/20 text-rose-500 border border-rose-500/40'
+                          : sev === 'medium'
+                            ? 'bg-amber-500/20 text-amber-500 border border-amber-500/40'
+                            : 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/40'
+                        : 'bg-slate-100 dark:bg-white/[0.05] text-slate-500'
+                    }`}
+                  >
+                    {sev}
+                  </button>
+                ))}
+              </div>
               <input
                 value={ticketSubject}
                 onChange={(e) => setTicketSubject(e.target.value)}
-                placeholder="Subject (e.g. Account issue, Privacy question)"
+                placeholder={
+                  ticketCategory === 'bug'
+                    ? 'Bug summary (e.g. Call button issue on Android)'
+                    : ticketCategory === 'complaint'
+                      ? 'Complaint subject (e.g. Harassment, fake account)'
+                      : 'Subject (e.g. Account issue, Privacy question)'
+                }
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-white"
               />
               <textarea
                 value={ticketMessage}
                 onChange={(e) => setTicketMessage(e.target.value)}
                 rows={3}
-                placeholder="Describe how we can help..."
+                placeholder={
+                  ticketCategory === 'bug'
+                    ? 'Steps to reproduce the bug...'
+                    : ticketCategory === 'complaint'
+                      ? 'Share full details of your complaint...'
+                      : 'Describe how we can help...'
+                }
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-white"
               />
               <button
                 type="submit"
                 disabled={ticketBusy}
-                className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold disabled:opacity-60"
+                className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold disabled:opacity-60"
               >
-                {ticketBusy ? 'Sending...' : 'Send Support Ticket'}
+                {ticketBusy
+                  ? 'Sending...'
+                  : ticketCategory === 'bug'
+                    ? 'Submit Bug Report'
+                    : ticketCategory === 'complaint'
+                      ? 'Submit Complaint'
+                      : 'Send Support Ticket'}
               </button>
             </form>
 
             {(summary?.supportTickets || []).length > 0 && (
               <section className="rounded-3xl p-5 mu-glass space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Your Tickets</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Your Reports &amp; Tickets</h3>
                 <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06]">
                   {summary!.supportTickets.map((tk) => (
-                    <div key={tk.id} className="py-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-medium text-slate-900 dark:text-white">{tk.subject}</p>
-                        <span className="text-[11px] font-medium capitalize text-emerald-500">{tk.status}</span>
+                    <div key={tk.id} className="py-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="text-sm font-medium text-slate-900 dark:text-white flex items-center gap-2">
+                          <span>{tk.subject}</span>
+                          {tk.category && (
+                            <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-violet-500/15 mu-accent-text">
+                              {tk.category}
+                            </span>
+                          )}
+                        </p>
+                        <span className="text-[11px] font-medium capitalize text-emerald-500">{tk.status.replace('_', ' ')}</span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">{tk.message}</p>
+                      <p className="text-xs text-slate-500">{tk.message}</p>
+                      {tk.adminReply && (
+                        <p className="text-xs text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 rounded-xl px-2.5 py-1.5 mt-1">
+                          <strong>Admin reply:</strong> {tk.adminReply}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2066,7 +2300,7 @@ export function SettingsActivityHub({
                 onClick={onOpenPrivacy}
                 className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-slate-100/80 dark:bg-white/[0.05] text-sm font-medium text-slate-900 dark:text-white"
               >
-                <span>Read M&amp;U Privacy Policy (EN / हिन्दी)</span>
+                <span>Read Me&amp;U Privacy Policy (EN / हिन्दी)</span>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
               </button>
             )}
@@ -2075,7 +2309,7 @@ export function SettingsActivityHub({
               className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-slate-100/80 dark:bg-white/[0.05] text-sm font-medium text-slate-900 dark:text-white"
             >
               <span>Download a copy of your data (JSON)</span>
-              <Download className="w-4 h-4 text-violet-500" />
+              <Download className="w-4 h-4 mu-accent-text" />
             </button>
             {currentUser && (
               <div className="pt-3 border-t border-slate-200/70 dark:border-white/10">
@@ -2105,39 +2339,159 @@ export function SettingsActivityHub({
         )}
 
         {subPage === 'profile_status' && (
-          <section className="rounded-3xl p-5 mu-glass space-y-3">
-            <div className="flex items-center gap-2.5 text-sm font-semibold text-emerald-500">
-              {summary?.suspended ? (
-                <>
-                  <AlertCircle className="w-5 h-5 text-rose-500" />
-                  <span className="text-rose-500">Account restricted</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>Your profile is in good standing</span>
-                </>
+          <div className="space-y-4">
+            <section className="rounded-3xl p-5 mu-glass space-y-3">
+              <div className="flex items-center gap-2.5 text-sm font-semibold text-emerald-500">
+                {currentUser?.frozen ? (
+                  <>
+                    <ShieldAlert className="w-5 h-5 text-amber-500" />
+                    <span className="text-amber-500">Account temporarily frozen</span>
+                  </>
+                ) : summary?.suspended ? (
+                  <>
+                    <AlertCircle className="w-5 h-5 text-rose-500" />
+                    <span className="text-rose-500">Account restricted</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span>Your profile is in good standing</span>
+                  </>
+                )}
+              </div>
+              {currentUser?.frozen && (
+                <p className="text-xs text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl p-3">
+                  {currentUser.frozenReason || 'Please delete your flagged adult/sensitive upload to auto-unfreeze your account.'}
+                </p>
               )}
-            </div>
-            <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06] text-xs">
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-500">Email verification</span>
-                <span className="font-semibold text-slate-900 dark:text-white">{emailVerified || summary?.emailVerified ? 'Verified' : 'Unverified'}</span>
+              <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06] text-xs">
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-slate-500">18+ Age verification</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {currentUser?.ageVerified18Plus || idVerifyInfo?.ageVerified18Plus ? 'Verified (18+)' : 'Pending DOB'}
+                  </span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-slate-500">ID verification badge</span>
+                  <span className="font-semibold capitalize text-slate-900 dark:text-white">
+                    {idVerifyInfo?.isVerified ? 'Verified' : idVerifyInfo?.idVerification.status || currentUser?.idVerificationStatus || 'none'}
+                  </span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-slate-500">Email verification</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{emailVerified || summary?.emailVerified ? 'Verified' : 'Unverified'}</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-slate-500">Mobile verification</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">{summary?.mobileVerified ? 'Verified' : 'Not linked'}</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-slate-500">Community guideline reports against you</span>
+                  <span className="font-mono-num font-semibold text-slate-900 dark:text-white">{summary?.reportsAgainstUser ?? 0}</span>
+                </div>
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-slate-500">Active sessions</span>
+                  <span className="font-mono-num font-semibold text-slate-900 dark:text-white">{summary?.activeSessions ?? 0}</span>
+                </div>
               </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-500">Mobile verification</span>
-                <span className="font-semibold text-slate-900 dark:text-white">{summary?.mobileVerified ? 'Verified' : 'Not linked'}</span>
-              </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-500">Community guideline reports against you</span>
-                <span className="font-mono-num font-semibold text-slate-900 dark:text-white">{summary?.reportsAgainstUser ?? 0}</span>
-              </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-slate-500">Active sessions</span>
-                <span className="font-mono-num font-semibold text-slate-900 dark:text-white">{summary?.activeSessions ?? 0}</span>
-              </div>
-            </div>
-          </section>
+            </section>
+
+            {/* Inbuilt Privacy-Safe Follower ID Verification Form */}
+            {currentUser && (
+              <section className="rounded-3xl p-5 mu-glass space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 mu-accent-text" />
+                    <span>Follower ID Verification</span>
+                  </h2>
+                  <span
+                    className={`text-[11px] font-semibold capitalize px-2.5 py-0.5 rounded-full ${
+                      idVerifyInfo?.idVerification.status === 'verified' || currentUser.isVerified
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : idVerifyInfo?.idVerification.status === 'pending'
+                          ? 'bg-amber-500/15 text-amber-500'
+                          : idVerifyInfo?.idVerification.status === 'rejected'
+                            ? 'bg-rose-500/15 text-rose-500'
+                            : 'bg-slate-200 dark:bg-white/10 text-slate-500'
+                    }`}
+                  >
+                    {currentUser.isVerified ? 'verified' : idVerifyInfo?.idVerification.status || 'not submitted'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Privacy-safe: Me&amp;U stores only the <strong>last 4 characters</strong> of your ID number (never the full number).
+                </p>
+
+                {idVerifyInfo?.idVerification.status === 'pending' && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-600 dark:text-amber-300">
+                    Your verification request ({idVerifyInfo.idVerification.docType?.toUpperCase()} ••••{idVerifyInfo.idVerification.last4}) is under admin review.
+                  </div>
+                )}
+
+                {idVerifyInfo?.idVerification.status === 'rejected' && idVerifyInfo.idVerification.note && (
+                  <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-500">
+                    Rejected: {idVerifyInfo.idVerification.note}
+                  </div>
+                )}
+
+                {!currentUser.isVerified && idVerifyInfo?.idVerification.status !== 'pending' && (
+                  <form onSubmit={submitIdVerification} className="space-y-3 pt-1">
+                    <input
+                      required
+                      value={idFullName}
+                      onChange={(e) => setIdFullName(e.target.value)}
+                      placeholder="Full legal name (as on ID)"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-white"
+                    />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <select
+                        value={idDocType}
+                        onChange={(e) => setIdDocType(e.target.value as typeof idDocType)}
+                        className="px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-white"
+                      >
+                        <option value="aadhaar" className="bg-slate-900 text-white">Aadhaar</option>
+                        <option value="pan" className="bg-slate-900 text-white">PAN Card</option>
+                        <option value="passport" className="bg-slate-900 text-white">Passport</option>
+                        <option value="voter_id" className="bg-slate-900 text-white">Voter ID</option>
+                        <option value="driving_license" className="bg-slate-900 text-white">Driving License</option>
+                      </select>
+                      <input
+                        required
+                        maxLength={4}
+                        value={idLast4}
+                        onChange={(e) => setIdLast4(e.target.value.replace(/\s+/g, '').slice(0, 4).toUpperCase())}
+                        placeholder="Last 4 digits/chars"
+                        className="px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-sm font-mono text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <label className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-dashed border-slate-300 dark:border-white/20 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 mu-accent-text" />
+                      <span>{idDocFile ? idDocFile.name : 'Upload masked ID photo (optional)'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => setIdDocFile(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                    <input
+                      value={idNote}
+                      onChange={(e) => setIdNote(e.target.value)}
+                      placeholder="Optional note for reviewer"
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-xs text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={idBusy}
+                      className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold disabled:opacity-60"
+                    >
+                      {idBusy ? 'Submitting...' : 'Submit for Verification'}
+                    </button>
+                  </form>
+                )}
+              </section>
+            )}
+          </div>
         )}
 
         {subPage === 'about' && (
@@ -2145,16 +2499,16 @@ export function SettingsActivityHub({
             <div className="flex items-center gap-3.5">
               <img
                 src="/mu-app-icon.jpg"
-                alt="M&U Primary App Icon"
+                alt="Me&U Primary App Icon"
                 referrerPolicy="no-referrer"
                 className="w-14 h-14 rounded-[16px] object-cover shadow-lg shadow-violet-600/25 shrink-0"
               />
               <div>
                 <div className="flex items-center gap-2">
                   <span className="font-display text-xl font-bold bg-gradient-to-r from-violet-500 via-pink-500 to-cyan-400 bg-clip-text text-transparent">
-                    M&amp;U
+                    Me&amp;U
                   </span>
-                  <span className="text-xs text-slate-500">Me and You · v2.4</span>
+                  <span className="text-xs text-slate-500">Me&amp;U · v2.4</span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Official app logo icon — ready for Web, Android APK &amp; GitHub
@@ -2166,7 +2520,7 @@ export function SettingsActivityHub({
               <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] flex flex-col items-center gap-2">
                 <img
                   src="/mu-app-icon.jpg"
-                  alt="M&U Primary Icon"
+                  alt="Me&U Primary Icon"
                   referrerPolicy="no-referrer"
                   className="w-20 h-20 rounded-[20px] object-cover shadow-md"
                 />
@@ -2174,7 +2528,7 @@ export function SettingsActivityHub({
                 <a
                   href="/mu-app-icon.jpg"
                   download="mu-app-icon.jpg"
-                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-violet-600 text-white text-[11px] font-semibold"
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg mu-accent-bg text-[11px] font-semibold"
                 >
                   <Download className="w-3 h-3" /> Download
                 </a>
@@ -2182,7 +2536,7 @@ export function SettingsActivityHub({
               <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] flex flex-col items-center gap-2">
                 <img
                   src="/mu-icon-alt.jpg"
-                  alt="M&U Alternate Icon"
+                  alt="Me&U Alternate Icon"
                   referrerPolicy="no-referrer"
                   className="w-20 h-20 rounded-[20px] object-cover shadow-md"
                 />
@@ -2201,7 +2555,7 @@ export function SettingsActivityHub({
               Full-stack social media platform combining videos, reels, stories, community notes, real-time messaging, live streaming, and creator tools.
             </p>
             {onOpenPrivacy && (
-              <button onClick={onOpenPrivacy} className="text-xs font-semibold text-violet-500 underline underline-offset-2">
+              <button onClick={onOpenPrivacy} className="text-xs font-semibold mu-accent-text underline underline-offset-2">
                 View Privacy Policy
               </button>
             )}
@@ -2223,7 +2577,7 @@ export function SettingsActivityHub({
                 onClick={() => onNavigate(target)}
                 className="rounded-2xl p-4 mu-glass mu-glass-hover flex flex-col items-start gap-2 text-left"
               >
-                <Icon className="w-5 h-5 text-violet-500" />
+                <Icon className="w-5 h-5 mu-accent-text" />
                 <span className="text-sm font-semibold text-slate-900 dark:text-white">{label}</span>
               </button>
             ))}
@@ -2282,6 +2636,74 @@ export function SettingsActivityHub({
         </button>
       )}
 
+      {/* Quick Theme & Display Studio */}
+      <section className="rounded-3xl p-4 sm:p-5 mu-glass space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Palette className="w-4 h-4 mu-accent-text" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Theme &amp; Display</h2>
+          </div>
+          <div className="flex gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200/70 dark:border-white/10">
+            {(['light', 'dark'] as const).map((th) => (
+              <button
+                key={th}
+                type="button"
+                onClick={() => updateSetting({ theme: th })}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize flex items-center gap-1.5 transition-colors ${
+                  settings.theme === th ? 'mu-accent-bg shadow-sm' : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {th === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                {th}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          {MU_THEME_PRESETS.map((preset) => {
+            const active = (settings.themePreset || 'emerald') === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => updateSetting({ themePreset: preset.id as MuThemePresetId })}
+                className={`p-2 rounded-2xl flex flex-col items-center gap-1.5 border transition-all ${
+                  active
+                    ? 'mu-accent-soft'
+                    : 'bg-slate-50 dark:bg-white/[0.03] border-slate-200/70 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
+                }`}
+                title={preset.tagline}
+              >
+                <span
+                  className="w-6 h-6 rounded-full shadow-sm border border-white/70"
+                  style={{ background: `linear-gradient(135deg, ${preset.accent}, ${preset.accentSecondary})` }}
+                />
+                <span className="text-[10px] font-medium text-slate-800 dark:text-slate-200 truncate max-w-full">
+                  {preset.name.replace('Me&U ', '')}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <label className="flex items-center justify-between gap-3 pt-1 border-t border-slate-200/60 dark:border-white/10 cursor-pointer">
+          <span className="text-xs text-slate-600 dark:text-slate-300">
+            Custom color — apna khud ka theme chuno
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-mono-num text-[11px] text-slate-500 uppercase">
+              {settings.customAccentColor || '#0D9488'}
+            </span>
+            <input
+              type="color"
+              value={settings.customAccentColor || '#0D9488'}
+              onChange={(e) => updateSetting({ themePreset: 'custom', customAccentColor: e.target.value })}
+              className="w-8 h-8 rounded-lg border border-slate-300 dark:border-white/20 cursor-pointer bg-transparent"
+              aria-label="Pick any custom theme color"
+            />
+          </div>
+        </label>
+      </section>
+
       {/* Grouped Sections */}
       <div className="space-y-4">
         {filteredSections.map((sec) => (
@@ -2308,7 +2730,7 @@ export function SettingsActivityHub({
                             row.danger
                               ? 'text-rose-500'
                               : row.primaryText
-                                ? 'text-violet-600 dark:text-cyan-400'
+                                ? 'mu-accent-text'
                                 : 'text-slate-900 dark:text-white'
                           }`}
                         >
@@ -2350,7 +2772,7 @@ export function SettingsActivityHub({
 
       {/* Discreet Hidden Admin Console Trigger in Settings footer */}
       <div className="pt-4 mt-2 border-t border-slate-200/40 dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-400/70 dark:text-slate-500/70">
-        <span>M&amp;U · Me and You</span>
+        <span>Me&amp;U</span>
         <button
           onClick={() => onNavigate('admin')}
           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-200/40 dark:hover:bg-white/[0.05] hover:text-violet-400 transition-colors"

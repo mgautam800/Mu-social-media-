@@ -17,6 +17,7 @@ import {
   Trash2,
   Pencil,
   Users,
+  Check,
   CheckCheck,
   X,
   FileText,
@@ -141,7 +142,7 @@ export function MessagesCallView({
   const [groupName, setGroupName] = useState('');
   const [selectedPeers, setSelectedPeers] = useState<string[]>([]);
 
-  // WhatsApp-style Attachment tray & Upload progress
+  // Attachment tray & Upload progress
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
 
@@ -275,6 +276,16 @@ export function MessagesCallView({
       if (lastWsEvent.userId !== currentUser?.id) {
         setTypingName(lastWsEvent.isTyping ? String(lastWsEvent.displayName || 'Someone') : '');
       }
+    } else if (t === 'chat:delivered' && lastWsEvent.conversationId === activeId) {
+      const targetUid = String(lastWsEvent.userId || '');
+      if (targetUid) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            const cur = Array.isArray(m.deliveredTo) ? m.deliveredTo : [];
+            return cur.includes(targetUid) ? m : { ...m, deliveredTo: [...cur, targetUid] };
+          })
+        );
+      }
     } else if (t === 'chat:read' && lastWsEvent.conversationId === activeId) {
       const reader = String(lastWsEvent.userId || '');
       if (reader) {
@@ -354,9 +365,20 @@ export function MessagesCallView({
     localStreamRef.current = stream;
     if (localVideoRef.current) localVideoRef.current.srcObject = stream;
 
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    });
+    let iceServers: RTCIceServer[] = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ];
+    try {
+      const rtcCfg = await apiRequest<{ iceServers: RTCIceServer[] }>('/api/rtc/config');
+      if (Array.isArray(rtcCfg.iceServers) && rtcCfg.iceServers.length > 0) {
+        iceServers = rtcCfg.iceServers;
+      }
+    } catch {
+      // Fall back to default public STUN servers
+    }
+
+    const pc = new RTCPeerConnection({ iceServers });
     pcRef.current = pc;
 
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
@@ -574,11 +596,11 @@ export function MessagesCallView({
           Real-time Chat, Calls, Files &amp; Location
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          Sign in for WhatsApp-style messaging with voice &amp; video calls, voice notes, document sharing, and GPS location pins.
+          Sign in for real-time messaging with voice &amp; video calls, voice notes, document sharing, and GPS location pins.
         </p>
         <button
           onClick={onNeedAuth}
-          className="px-6 py-3 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white text-sm font-semibold"
+          className="px-6 py-3 rounded-xl mu-accent-gradient text-sm font-semibold"
         >
           Sign In / Register
         </button>
@@ -728,7 +750,7 @@ export function MessagesCallView({
     const isGroup = selectedPeers.length > 1 || Boolean(groupName.trim());
     const conv = await apiRequest<ConversationItem>('/api/conversations', {
       method: 'POST',
-      body: JSON.stringify({ isGroup, name: groupName.trim() || 'M&U Group', participantIds: selectedPeers }),
+      body: JSON.stringify({ isGroup, name: groupName.trim() || 'Me&U Group', participantIds: selectedPeers }),
     });
     setShowNewGroup(false);
     setGroupName('');
@@ -763,7 +785,7 @@ export function MessagesCallView({
             <h1 className="font-display text-xl font-semibold text-slate-900 dark:text-white">Messages</h1>
             <button
               onClick={() => setShowNewGroup(!showNewGroup)}
-              className="px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-medium whitespace-nowrap"
+              className="px-3 py-1.5 rounded-xl mu-accent-bg text-xs font-medium whitespace-nowrap"
             >
               New Chat
             </button>
@@ -809,13 +831,13 @@ export function MessagesCallView({
                             prev.includes(u.id) ? prev.filter((x) => x !== u.id) : [...prev, u.id]
                           )
                         }
-                        className="accent-violet-600"
+                        className="accent-[var(--mu-accent)]"
                       />
                       <span>{u.displayName}</span>
                     </label>
                   ))}
               </div>
-              <button onClick={createConversation} className="w-full py-2 rounded-lg bg-violet-600 text-white text-xs font-medium">
+              <button onClick={createConversation} className="w-full py-2 rounded-lg mu-accent-bg text-xs font-medium">
                 Start Chat
               </button>
             </div>
@@ -1142,7 +1164,13 @@ export function MessagesCallView({
                             {timeAgo(m.createdAt)} {m.editedAt ? '· edited' : ''}
                           </span>
                           {mine && (
-                            <CheckCheck className={`w-3.5 h-3.5 ${m.readBy.length > 1 ? 'text-cyan-300' : ''}`} />
+                            m.readBy.length > 1 ? (
+                              <CheckCheck className="w-3.5 h-3.5 text-cyan-300" aria-label="Read" />
+                            ) : (m.deliveredTo?.length || 0) > 1 ? (
+                              <CheckCheck className="w-3.5 h-3.5 text-white/75" aria-label="Delivered" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5 text-white/60" aria-label="Sent" />
+                            )
                           )}
                         </div>
                         {m.reactions.length > 0 && (
@@ -1170,7 +1198,7 @@ export function MessagesCallView({
                               {em}
                             </button>
                           ))}
-                          <button onClick={() => setReplyTo(m)} className="hover:text-violet-500" aria-label="Reply">
+                          <button onClick={() => setReplyTo(m)} className="hover:opacity-80" aria-label="Reply">
                             <Reply className="w-3.5 h-3.5" />
                           </button>
                           {mine && m.type === 'text' && (
@@ -1204,7 +1232,7 @@ export function MessagesCallView({
 
               {/* Upload Progress Strip */}
               {uploadPct !== null && (
-                <div className="px-4 py-2 bg-violet-500/10 flex items-center gap-2 text-xs text-violet-600 dark:text-cyan-400">
+                <div className="px-4 py-2 bg-violet-500/10 flex items-center gap-2 text-xs mu-accent-text">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Uploading attachment... {uploadPct}%</span>
                 </div>
@@ -1228,7 +1256,7 @@ export function MessagesCallView({
                 </div>
               )}
 
-              {/* WhatsApp-style Attachment Tray */}
+              {/* Attachment Tray */}
               {showAttachMenu && (
                 <div className="mx-3 mb-2 p-3 rounded-2xl mu-glass-elevated grid grid-cols-4 gap-2 text-center mu-enter">
                   <button
@@ -1346,7 +1374,7 @@ export function MessagesCallView({
                     onClick={() => setShowAttachMenu((o) => !o)}
                     className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                       showAttachMenu
-                        ? 'bg-violet-600 text-white'
+                        ? 'mu-accent-bg'
                         : 'bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300'
                     }`}
                     aria-label="Attach file, media, or location"
@@ -1382,7 +1410,7 @@ export function MessagesCallView({
                   {draft.trim() ? (
                     <button
                       type="submit"
-                      className="w-11 h-11 rounded-xl bg-violet-600 hover:bg-violet-500 text-white flex items-center justify-center shrink-0"
+                      className="w-11 h-11 rounded-xl mu-accent-bg flex items-center justify-center shrink-0"
                       aria-label="Send message"
                     >
                       <Send className="w-4 h-4" />
@@ -1467,7 +1495,7 @@ export function MessagesCallView({
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+                className="px-5 py-2 rounded-xl mu-accent-bg text-xs font-semibold"
               >
                 Send Location Pin
               </button>
@@ -1487,7 +1515,7 @@ export function MessagesCallView({
             {/* Top Call Header */}
             <div className="shrink-0 pt-[max(1.25rem,env(safe-area-inset-top))] pb-3 px-5 text-center bg-gradient-to-b from-black/70 to-transparent z-10">
               <p className="text-xs font-semibold tracking-wide text-cyan-400 uppercase">
-                M&amp;U {callVideo ? 'Video Call' : 'Voice Call'}
+                Me&amp;U {callVideo ? 'Video Call' : 'Voice Call'}
               </p>
               <h3 className="font-display text-2xl sm:text-3xl font-semibold text-white truncate mt-0.5">
                 {callPeer?.name || 'Call'}
@@ -1511,7 +1539,7 @@ export function MessagesCallView({
                   />
                   {callState !== 'connected' && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#130E2A]/80 to-[#080712]/90">
-                      <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-violet-600 to-cyan-500 flex items-center justify-center shadow-2xl animate-pulse">
+                      <div className="w-24 h-24 rounded-full mu-accent-gradient flex items-center justify-center shadow-2xl animate-pulse">
                         <VideoAnswerIcon className="w-11 h-11 text-white" />
                       </div>
                       <p className="text-sm text-white/80">

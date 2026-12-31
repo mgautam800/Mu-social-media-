@@ -39,22 +39,46 @@ export async function apiRequest<T>(
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const res = await fetch(path, { ...options, headers });
-  const text = await res.text();
-  let data: unknown = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { error: text || 'Unexpected server response' };
+  const method = (options.method || 'GET').toUpperCase();
+  const isSafeRetry = method === 'GET';
+  const maxAttempts = isSafeRetry ? 3 : 1;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetch(path, { ...options, headers });
+      const text = await res.text();
+      let data: unknown = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { error: text || 'Unexpected server response' };
+      }
+      if (!res.ok) {
+        const errMsg =
+          typeof data === 'object' && data && 'error' in data
+            ? String((data as { error: unknown }).error)
+            : `Request failed (${res.status})`;
+        const apiErr = new ApiError(errMsg, res.status);
+        if (isSafeRetry && [502, 503, 504].includes(res.status) && attempt < maxAttempts - 1) {
+          lastError = apiErr;
+          await new Promise((r) => window.setTimeout(r, 400 * Math.pow(2, attempt)));
+          continue;
+        }
+        throw apiErr;
+      }
+      return data as T;
+    } catch (err) {
+      lastError = err;
+      if (err instanceof ApiError) throw err;
+      if (isSafeRetry && attempt < maxAttempts - 1) {
+        await new Promise((r) => window.setTimeout(r, 400 * Math.pow(2, attempt)));
+        continue;
+      }
+      throw new ApiError(err instanceof Error ? err.message : 'Network error', 0);
+    }
   }
-  if (!res.ok) {
-    const errMsg =
-      typeof data === 'object' && data && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : `Request failed (${res.status})`;
-    throw new ApiError(errMsg, res.status);
-  }
-  return data as T;
+  throw lastError instanceof Error ? lastError : new ApiError('Request failed', 0);
 }
 
 export function uploadFileWithProgress(

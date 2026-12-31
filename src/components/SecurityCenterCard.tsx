@@ -136,7 +136,7 @@ export function SecurityCenterCard({
           {/* Change Password */}
           <form onSubmit={handleChangePassword} className="space-y-3 pt-3 border-t border-slate-200/70 dark:border-white/10">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <KeyRound className="w-4 h-4 text-violet-500" /> Rotate password & sign out other devices
+              <KeyRound className="w-4 h-4 mu-accent-text" /> Rotate password & sign out other devices
             </h3>
             <div className="grid sm:grid-cols-2 gap-3">
               <input
@@ -212,7 +212,7 @@ export function SecurityCenterCard({
       ) : (
         <button
           onClick={onNeedAuth}
-          className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+          className="px-4 py-2 rounded-xl mu-accent-bg text-xs font-semibold"
         >
           Sign in to manage password & active sessions
         </button>

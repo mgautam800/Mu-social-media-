@@ -1,0 +1,70 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidImage() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|gif)')
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024;
+    }
+
+    function isValidVideo() {
+      return request.resource.contentType.matches('video/(mp4|webm|quicktime)')
+        && request.resource.size > 0
+        && request.resource.size <= 30 * 1024 * 1024;
+    }
+
+    // Avatars: owner-only write (max 5 MB image), public read
+    match /avatars/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(uid) && isValidImage();
+      allow delete: if isOwner(uid);
+    }
+
+    // Post images: owner-only write (max 5 MB image), public read
+    match /posts/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(uid) && isValidImage();
+      allow delete: if isOwner(uid);
+    }
+
+    // Reels & Videos: owner-only write (max 30 MB video or 5 MB thumbnail), public read
+    match /reels/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(uid) && (isValidVideo() || isValidImage());
+      allow delete: if isOwner(uid);
+    }
+
+    match /videos/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(uid) && (isValidVideo() || isValidImage());
+      allow delete: if isOwner(uid);
+    }
+
+    // Stories: owner-only write (max 5 MB image or 30 MB video), signed-in read
+    match /stories/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && (isValidVideo() || isValidImage());
+      allow delete: if isOwner(uid);
+    }
+
+    // Private chat attachments: signed-in participant/owner write, max 25 MB
+    match /chat/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(uid) && request.resource.size <= 25 * 1024 * 1024;
+      allow delete: if isOwner(uid);
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
